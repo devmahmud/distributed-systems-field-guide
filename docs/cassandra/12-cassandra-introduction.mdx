@@ -1,5 +1,5 @@
 ---
-title: "Cassandra Introduction"
+title: 'Cassandra Introduction'
 sidebar_position: 12
 ---
 
@@ -15,33 +15,35 @@ Cassandra is an open-source Apache project. It was originally developed at Faceb
 
 ## What is Cassandra?
 
-Cassandra is a **distributed**, **decentralized**, **scalable**, and **highly available** NoSQL database. In terms of [CAP theorem](https://www.designgurus.io/course-play/grokking-the-advanced-system-design-interview?doc=63767db582f3782df5760330), Cassandra is typically classified as an AP (_i.e., available and partition tolerant_) system which means that availability and partition tolerance are generally considered more important than the consistency. Cassandra can be tuned with
+Cassandra is a **distributed**, **decentralized**, **scalable**, and **highly available** NoSQL database. In terms of [CAP theorem](/docs/system-design-patterns/97-16-cap-theorem), Cassandra is typically classified as an AP (_i.e., available and partition tolerant_) system which means that availability and partition tolerance are generally considered more important than the consistency. Cassandra can be tuned with
 
-replication-factor
-
-and
-
-consistency levels
-
-to meet strong consistency requirements, but this comes with a performance cost. In other words, data can be highly available with low consistency guarantees, or it can be highly consistent with lower availability. Cassandra uses **peer-to-peer architecture**, with each node connected to all other nodes. Each Cassandra node performs all database operations and can serve client requests without the need for any leader node.
+**replication-factor** and **consistency levels** to meet strong consistency requirements, but this comes with a performance cost. In other words, data can be highly available with low consistency guarantees, or it can be highly consistent with lower availability. Cassandra uses **peer-to-peer architecture**, with each node connected to all other nodes. Each Cassandra node performs all database operations and can serve client requests without the need for any leader node.
 
 > **Disclaimer:** All of the following lessons are Cassandra version agnostic and try to explore the general design and architectural layout of different Cassandra components and operations.
+
+:::info[replication-factor]
+
+The replication factor is the number of nodes that will receive the copy of the same data. For example, a replication factor of two means there are two copies of each row, where each copy is stored on a different node.
+
+:::
+
+:::info[consistency-levels]
+
+Consistency level is defined as the minimum number of servers that must fulfill a read or write operation before the operation can be considered successful.
+
+:::
 
 ## Cassandra use cases
 
 By default, Cassandra is not a strongly consistent database (it is
+**eventually consistent**, hence, any application where consistency is not a concern can utilize Cassandra. Though Cassandra can support strong consistency, it comes with a performance impact. Cassandra is **optimized for high throughput** and **faster writes**, and can be used for collecting big data for performing real-time analysis. Here are some of its top use cases:
 
-eventually consistent
+- **Storing key-value data with high availability** - Reddit and Digg use Cassandra as a persistent store for their data. Cassandra's ability to scale linearly without any downtime makes it very suitable for their growth needs.
+- **Time series data model** - Due to its data model and log-structured storage engine, Cassandra benefits from high-performing write operations. This also makes Cassandra well suited for storing and analyzing sequentially captured metrics (i.e., measurements from sensors, application logs, etc.). Such usages take advantage of the fact that columns in a row are determined by the application, not a predefined schema. Each row in a table can contain a different number of columns, and there is no requirement for the column names to match.
+- **Write-heavy applications** - Cassandra is especially suited for write-intensive applications such as time-series streaming services, sensor logs, and Internet of Things (IoT) applications.
 
-, hence, any application where consistency is not a concern can utilize Cassandra. Though Cassandra can support strong consistency, it comes with a performance impact. Cassandra is **optimized for high throughput** and **faster writes**, and can be used for collecting big data for performing real-time analysis. Here are some of its top use cases:
+:::info[eventually consistent]
 
-*   **Storing key-value data with high availability** - Reddit and Digg use Cassandra as a persistent store for their data. Cassandra's ability to scale linearly without any downtime makes it very suitable for their growth needs.
-    
-*   **Time series data model** - Due to its data model and log-structured storage engine, Cassandra benefits from high-performing write operations. This also makes Cassandra well suited for storing and analyzing sequentially captured metrics (i.e., measurements from sensors, application logs, etc.). Such usages take advantage of the fact that columns in a row are determined by the application, not a predefined schema. Each row in a table can contain a different number of columns, and there is no requirement for the column names to match.
-    
-*   **Write-heavy applications** - Cassandra is especially suited for write-intensive applications such as time-series streaming services, sensor logs, and Internet of Things (IoT) applications.
-    
+In a distributed system where we are storing multiple copies of data, eventual consistency implies that all copies of a given data item do not always have to be identical as long as the system guarantees that the data will eventually become consistent once all current operations have been processed.
 
-Previous
-
-Mock Interview: Dynamo
+:::
