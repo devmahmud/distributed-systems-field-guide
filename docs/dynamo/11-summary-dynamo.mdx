@@ -1,0 +1,77 @@
+---
+title: "Summary Dynamo"
+sidebar_position: 11
+---
+
+The following table presents a summary of the list of techniques Dynamo uses and their respective advantages:
+
+Problem
+
+Technique
+
+Advantage
+
+Partitioning
+
+Consistent Hashing
+
+Incremental Scalability
+
+High availability for writes
+
+Vector clocks with reconciliation during reads
+
+Version size is decoupled from update rates.
+
+Handling temporary failures
+
+Sloppy Quorum and Hinted Handoff
+
+Provides high availability and durability guarantee when some of the replicas are not available
+
+Recovering from permanent failures
+
+Anti-entropy using Merkle trees
+
+Synchronizes divergent replicas on the background
+
+Membership and failure detection
+
+Gossip-based membership protocol and failure detection
+
+Preserves symmetry and avoid centralized monitoring
+
+## System design patterns
+
+Here is a summary of system design patterns used in Dynamo:
+
+*   **Consistent Hashing:** Dynamo uses Consistent Hashing to distribute its data across nodes.
+    
+*   **Quorum:** To ensure data consistency, each Dynamo write operation can be configured to be successful only if the data has been written to at least a quorum of replica nodes.
+    
+*   **Gossip protocol:** Dynamo uses gossip protocol that allows each node to keep track of state information about the other nodes in the cluster.
+    
+*   **Hinted Handoff:** Dynamo nodes use Hinted Handoff to remember the write operation for failing nodes.
+    
+*   **Read Repair:** Dynamo uses 'Read Repair' to push the latest version of the data to nodes with the older versions.
+    
+*   **Vector clocks:** To reconcile concurrent updates on an object Dynamo uses Vector clocks.
+    
+*   **Merkle trees:** For anti-entropy and to resolve conflicts in the background, Dynamo uses Merkle trees.
+    
+
+## References and further reading
+
+*   [Amazon's Dynamo](https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html)
+*   [Eventually Consistent](https://www.allthingsdistributed.com/2007/12/eventually_consistent.html)
+*   [Bigtable](https://research.google/pubs/pub27898/)
+*   [DynamoDB](https://www.allthingsdistributed.com/2012/01/amazon-dynamodb.html)
+*   [CRDT](https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type)
+*   [A Decade of Dynamo](https://www.allthingsdistributed.com/2017/10/a-decade-of-dynamo.html)
+*   [Riak](https://docs.riak.com/riak/kv/2.2.0/learn/dynamo/)
+*   [Dynamo Architecture](https://www.youtube.com/watch?v=w96lLsbI1q8)
+*   [Dynamo: A flawed architecture](https://news.ycombinator.com/item?id=915212)
+
+Previous
+
+Dynamo Characteristics and Criticism
