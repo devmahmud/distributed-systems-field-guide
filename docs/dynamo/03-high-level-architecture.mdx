@@ -1,59 +1,60 @@
 ---
-title: "High-Level Architecture"
+title: 'High-Level Architecture'
 sidebar_position: 3
 ---
 
 At a high level, Dynamo is a
 
-**Distributed Hash Table (DHT)**
+**Distributed Hash Table (DHT)** that is replicated across the cluster for high availability and fault tolerance.
 
-that is replicated across the cluster for high availability and
+:::info
 
-fault tolerance
+- A DHT is a distributed storage system that can store data in key-value pairs like a hash table. Any DHT server can efficiently retrieve the value associated with a given key.
+- Fault tolerance refers to the ability of a system to continue operating without interruption when one or more of its components fail. Both high availability and fault tolerance have the same objective of ensuring that the system runs all the time without any degradation. Fault tolerance can be considered as an improved version of high availability, as it can tolerate any component failure or data loss by having redundant resources beyond what is typically needed.
 
-.
+:::
 
 ## Introduction: Dynamo's architecture
 
 Dynamo's architecture can be summarized as follows (we will discuss all of these concepts in detail in the following lessons):
 
-### 1\. Data distribution
+### 1. Data distribution
 
 Dynamo uses **Consistent Hashing** to distribute its data among nodes. Consistent hashing also makes it easy to add or remove nodes from a Dynamo cluster.
 
-### 2\. Data replication and consistency
+### 2. Data replication and consistency
 
-Data is replicated optimistically, i.e., Dynamo provides
+Data is replicated optimistically, i.e., Dynamo provides eventual consistency.
 
-eventual consistency
+:::info
 
-.
+In eventually consistent systems, copies of data don't always have to be identical as long as they are designed to eventually become consistent. In distributed systems, eventual consistency is used to achieve high availability.
 
-### 3\. Handling temporary failures
+:::
 
-To handle temporary failures, Dynamo replicates data to a **sloppy quorum** of other nodes in the system instead of a strict majority
+### 3. Handling temporary failures
 
-quorum
+To handle temporary failures, Dynamo replicates data to a **sloppy quorum** of other nodes in the system instead of a strict majority quorum.
 
-.
+:::info
 
-### 4\. Inter-node communication and failure detection
+In a distributed environment, a quorum is the minimum number of servers on which a distributed operation needs to be performed successfully before declaring the overall success of the operation.
+
+:::
+
+### 4. Inter-node communication and failure detection
 
 Dynamo's nodes use **gossip protocol** to keep track of the cluster state.
 
-### 5\. High availability
+### 5. High availability
 
-Dynamo makes the system "always writeable" (_or highly available_) by using **hinted handoff**.
+Dynamo makes the system "always writeable" (or highly available) by using **hinted handoff**.
 
-### 6\. Conflict resolution and handling permanent failures
+### 6. Conflict resolution and handling permanent failures
 
 Since there are no write-time guarantees that nodes agree on values, Dynamo resolves potential conflicts using other mechanisms:
 
-*   Use **vector clocks** to keep track of value history and reconcile divergent histories at read time.
-*   In the background, dynamo uses an anti-entropy mechanism like **Merkle trees** to handle permanent failures.
+- Use **vector clocks** to keep track of value history and reconcile divergent histories at read time.
+- In the background, dynamo uses an anti-entropy mechanism like **Merkle trees** to handle permanent failures.
 
 Let's discuss each of these concepts one by one.
-
-Previous
-
-Dynamo: Introduction

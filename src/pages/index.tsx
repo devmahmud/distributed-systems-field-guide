@@ -27,11 +27,7 @@ function HomepageHeader() {
               </Link>
             </div>
           </div>
-          <img
-            src="/img/intro-001.webp"
-            alt=""
-            className={styles.heroImage}
-          />
+          <img src="/img/intro-001.webp" alt="" className={styles.heroImage} />
         </div>
       </div>
     </header>
@@ -50,9 +46,8 @@ export default function Home(): ReactNode {
         <section className="container padding-vert--lg">
           <h2>What you’ll learn</h2>
           <p>
-            Case studies on Dynamo, Cassandra, Kafka, Chubby, GFS, HDFS, and BigTable,
-            plus system design patterns: consistent hashing, quorum, leader election,
-            write-ahead log, and more.
+            Case studies on Dynamo, Cassandra, Kafka, Chubby, GFS, HDFS, and BigTable, plus system
+            design patterns: consistent hashing, quorum, leader election, write-ahead log, and more.
           </p>
           <Link to="/docs/intro/what-is-this-course-about">Read the intro →</Link>
         </section>
