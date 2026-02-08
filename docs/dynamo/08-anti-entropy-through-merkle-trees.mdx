@@ -11,7 +11,7 @@ As we know, Dynamo uses vector clocks to remove conflicts while serving read req
 
 A replica can contain a lot of data. Naively splitting up the entire data range for checksums is not very feasible; there is simply too much data to be transferred. Therefore, Dynamo uses **Merkle trees** to compare replicas of a range. A Merkle tree is a binary tree of hashes, where each internal node is the hash of its two children, and each leaf node is a hash of a portion of the original data.
 
-![Image](/img/lesson-002-9.svg)
+![Image](/img/08-01.svg)
 
 Comparing Merkle trees is conceptually simple:
 

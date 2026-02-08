@@ -31,7 +31,7 @@ Instead of employing tight synchronization mechanics, Dynamo uses something call
 6.  The network heals. Server `A` and `B` can talk to each other again.
 7.  Either server gets a read request for key `k1`. It sees the same key with different versions `[A:3]` and `[A:2][B:1]`, but it does not know which one is newer. It returns both and tells the client to figure out the version and write the newer version back into the system.
 
-![Conflict resolution using vector clocks](/img/lesson-002-8.svg)
+![Conflict resolution using vector clocks](/img/06-01.svg)
 
 _Conflict resolution using vector clocks_
 
