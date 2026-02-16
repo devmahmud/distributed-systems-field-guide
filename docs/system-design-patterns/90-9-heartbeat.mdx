@@ -1,5 +1,5 @@
 ---
-title: "9 Heartbeat"
+title: '9 Heartbeat'
 sidebar_position: 90
 ---
 
@@ -19,9 +19,5 @@ Heartbeating is one of the mechanisms for detecting failures in a distributed sy
 
 ## Examples
 
-*   **GFS**: The leader periodically communicates with each ChunkServer in HeartBeat messages to give instructions and collect state.
-*   **HDFS**: The NameNode keeps track of DataNodes through a **heartbeat** mechanism. Each DataNode sends periodic heartbeat messages (every few seconds) to the NameNode. If a DataNode dies, then the heartbeats to the NameNode are stopped. The NameNode detects that a DataNode has died if the number of missed heartbeat messages reaches a certain threshold. The NameNode then marks the DataNode as dead and will no longer forward any I/O requests to that DataNode.
-
-Previous
-
-8\. Lease
+- **GFS**: The leader periodically communicates with each ChunkServer in HeartBeat messages to give instructions and collect state.
+- **HDFS**: The NameNode keeps track of DataNodes through a **heartbeat** mechanism. Each DataNode sends periodic heartbeat messages (every few seconds) to the NameNode. If a DataNode dies, then the heartbeats to the NameNode are stopped. The NameNode detects that a DataNode has died if the number of missed heartbeat messages reaches a certain threshold. The NameNode then marks the DataNode as dead and will no longer forward any I/O requests to that DataNode.

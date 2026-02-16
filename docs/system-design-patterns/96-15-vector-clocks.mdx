@@ -1,5 +1,5 @@
 ---
-title: "15 Vector Clocks"
+title: '15 Vector Clocks'
 sidebar_position: 96
 ---
 
@@ -13,9 +13,13 @@ On a single machine, all we need to know about is the absolute or **wall clock**
 
 In a distributed system, this assumption does not hold true. The problem is **clock skew** – different clocks tend to run at different rates, so we cannot assume that time `t` on node `a` happened before time `t + 1` on node `b`. The most practical techniques that help with synchronizing clocks, like
 
-NTP
+**NTP**, still do not guarantee that every clock in a distributed system is synchronized at all times. So, without special hardware like GPS units and atomic clocks, just using wall clock timestamps is not enough.
 
-, still do not guarantee that every clock in a distributed system is synchronized at all times. So, without special hardware like GPS units and atomic clocks, just using wall clock timestamps is not enough.
+:::info[NTP]
+
+NTP stands for Network Time Protocol, and is used to synchronize clock time between computer systems in a network. NTP is one of the oldest parts of the TCP/IP protocol suite.
+
+:::
 
 So how can we reconcile and capture causality between different versions of the same object?
 
@@ -27,12 +31,8 @@ Use Vector clocks to keep track of value history and reconcile divergent histori
 
 A vector clock is effectively a `(node, counter)` pair. One vector clock is associated with every version of every object. If the counters on the first object's clock are less-than-or-equal to all of the nodes in the second clock, then the first is an ancestor of the second and can be forgotten. Otherwise, the two changes are considered to be in conflict and require reconciliation. Such conflicts are resolved at read-time, and if the system is not able to reconcile an object's state from its vector clocks, it sends it to the client application for reconciliation (since clients have more semantic information on the object and may be able to reconcile it). Resolving conflicts is similar to how Git works. If Git can merge different versions into one, merging is done automatically. If not, the client (i.e., the developer) has to reconcile conflicts manually.
 
-To see how Dynamo handles conflicting data, take a look at [Vector Clocks and Conflicting Data](https://www.designgurus.io/course-play/grokking-the-advanced-system-design-interview/doc/vector-clocks-and-conflicting-data).
+To see how Dynamo handles conflicting data, take a look at [Vector Clocks and Conflicting Data](/docs/dynamo/vector-clocks-and-conflicting-data).
 
 ## Examples
 
-To reconcile concurrent updates on an object Amazon's **Dynamo** uses [Vector Clocks](https://www.designgurus.io/course-play/grokking-the-advanced-system-design-interview/doc/vector-clocks-and-conflicting-data).
-
-Previous
-
-14\. Checksum
+To reconcile concurrent updates on an object Amazon's **Dynamo** uses [Vector Clocks](/docs/dynamo/vector-clocks-and-conflicting-data#what-is-a-vector-clock).
