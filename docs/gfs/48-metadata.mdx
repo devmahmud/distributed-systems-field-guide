@@ -1,5 +1,5 @@
 ---
-title: "Metadata"
+title: 'Metadata'
 sidebar_position: 48
 ---
 
@@ -50,7 +50,3 @@ Upon restart, the master can restore its file-system state by replaying the oper
 Master's state is periodically serialized to disk and then replicated, so that on recovery, a master may load the checkpoint into memory, replay any subsequent operations from the operation log, and be available again very quickly. To further speed up the recovery and improve availability, GFS stores the checkpoint in a compact B-tree like format that can be directly mapped into memory and used for namespace lookup without extra parsing.
 
 The checkpoint process can take time, therefore, to avoid delaying incoming mutations, the master switches to a new log file and creates the new checkpoint in a separate thread. The new checkpoint includes all mutations before the switch.
-
-Previous
-
-Single Master and Large Chunk Size
