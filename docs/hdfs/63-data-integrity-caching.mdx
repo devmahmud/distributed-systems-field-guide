@@ -1,5 +1,5 @@
 ---
-title: "Data Integrity & Caching"
+title: 'Data Integrity & Caching'
 sidebar_position: 63
 ---
 
@@ -23,7 +23,3 @@ Centralized cache management in HDFS has many significant advantages:
 2.  Because the NameNode manages DataNode caches, applications can query the set of cached block locations when making MapReduce task placement decisions. Co-locating a task with a cached block replica improves read performance.
 3.  When a DataNode has cached a block, clients can use a new, more efficient, zero-copy read API. As the block is already in memory and its checksum verification has already been done by the DataNode, clients can incur essentially zero overhead when using this new API.
 4.  Centralized caching can improve overall cluster memory utilization. When relying on the OS buffer cache at each DataNode, repeated reads of a block will result in all 'n' replicas of the block being pulled into the buffer cache. With centralized cache management, a user can explicitly specify only 'm' of the 'n' replicas, saving 'n-m' memory.
-
-Previous
-
-Anatomy of a Write Operation
