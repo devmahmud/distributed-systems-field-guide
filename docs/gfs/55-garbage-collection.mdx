@@ -1,5 +1,5 @@
 ---
-title: "Garbage Collection"
+title: 'Garbage Collection'
 sidebar_position: 55
 ---
 
@@ -20,19 +20,15 @@ The master, while performing regular scans of chunk namespace, deletes the metad
 
 Here are the advantages of lazy deletion.
 
-*   Simple and reliable. If the chunk deletion message is lost, the master does not have to retry. The ChunkServer can perform the garbage collection with the subsequent heartbeat messages.
-*   GFS merges storage reclamation into regular background activities of the master, such as the regular scans of the filesystem or the exchange of HeartBeat messages. Thus, it is done in batches, and the cost is amortized.
-*   Garbage collection takes place when the master is relatively free.
-*   Lazy deletion provides safety against accidental, irreversible deletions.
+- Simple and reliable. If the chunk deletion message is lost, the master does not have to retry. The ChunkServer can perform the garbage collection with the subsequent heartbeat messages.
+- GFS merges storage reclamation into regular background activities of the master, such as the regular scans of the filesystem or the exchange of HeartBeat messages. Thus, it is done in batches, and the cost is amortized.
+- Garbage collection takes place when the master is relatively free.
+- Lazy deletion provides safety against accidental, irreversible deletions.
 
 ## Disadvantages of lazy deletion
 
 As we know, after deletion, storage space does not become available immediately. Applications that frequently create and delete files may not be able to reuse the storage right away. To overcome this, GFS provides following options:
 
-*   If a client deletes a deleted file again, GFS expedites the storage reclamation.
-*   Users can specify directories that are to be stored without replication.
-*   Users can also specify directories where deletion takes place immediately.
-
-Previous
-
-Fault Tolerance, High Availability, and Data Integrity
+- If a client deletes a deleted file again, GFS expedites the storage reclamation.
+- Users can specify directories that are to be stored without replication.
+- Users can also specify directories where deletion takes place immediately.
