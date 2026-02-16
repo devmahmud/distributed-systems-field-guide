@@ -5,9 +5,13 @@ sidebar_position: 75
 
 Since Tablets move around from server to server (due to load balancing, Tablet server failures, etc.), given a row, how do we find the correct Tablet server? To answer this, we need to find the Tablet whose row range covers the target row. BigTable maintains a 3-level hierarchy, analogous to that of a
 
-B+ tree
+**B+ tree**, to store Tablet location information.
 
-, to store Tablet location information.
+:::info[B+ Tree]
+
+A B+ tree is an m-ary tree, where each node has a variable (often large) number of children.
+
+:::
 
 BigTable creates a special table, called **Metadata** table, to store Tablet locations. This Metadata table contains one row per Tablet that tells us which Tablet server is serving this Tablet. Each row in the METADATA table stores a Tablet's location under a row key that is an encoding of the Tablet’s table identifier and its end row.
 
