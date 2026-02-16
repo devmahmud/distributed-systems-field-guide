@@ -1,5 +1,5 @@
 ---
-title: "GFS Consistency Model and Snapshotting"
+title: 'GFS Consistency Model and Snapshotting'
 sidebar_position: 53
 ---
 
@@ -20,7 +20,3 @@ A snapshot is a copy of some subtree of the global namespace as it exists at a g
 When the master receives a snapshot request, it first revokes any outstanding leases on the chunks in the files to snapshot. It waits for leases to be revoked or expired and logs the snapshot operation to the operation log. The snapshot is then made by duplicating the metadata for the source directory tree. Newly created snapshot files still point to the original chunks.
 
 When a client makes a request to write to one of these chunks, the master detects that it is a copy-on-write chunk by examining its reference count (which will be more than one). At this point, the master asks each ChunkServer holding the replica to make a copy of the chunk and store it locally. These local copies are made to avoid copying the chunk over the network. Once the copy is complete, the master issues a lease for the new copy, and the write proceeds.
-
-Previous
-
-Anatomy of an Append Operation
