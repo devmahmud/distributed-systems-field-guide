@@ -28,7 +28,7 @@ For write operations, the consistency level specifies how many replica nodes mus
 
 Depending upon the consistency level, Cassandra can still serve write requests even when nodes are down. For example, if we have the replication factor of three and the client is writing with a quorum consistency level. This means that if one of the nodes is down, Cassandra can still write on the remaining two nodes to fulfill the consistency level, hence, making the write successful.
 
-![Hinted handoff](/img/15-01.svg)
+![Hinted handoff](/img/15-01.png)
 
 _Hinted handoff_
 
@@ -54,7 +54,7 @@ To achieve strong consistency in Cassandra: gives us strong consistency. In this
 
 **Snitch:** The Snitch is an application that determines the proximity of nodes within the ring and also tells which nodes are faster. Cassandra nodes use this information to route read/write requests efficiently. We will discuss this in detail later.
 
-![Coordinator node forwards the read request to the fastest server](/img/15-02.svg)
+![Coordinator node forwards the read request to the fastest server](/img/15-02.png)
 
 _Coordinator node forwards the read request to the fastest server_
 
@@ -62,7 +62,7 @@ _Coordinator node forwards the read request to the fastest server_
 
 If the digest does not match, it means some replicas do not have the latest version of the data. In this case, the coordinator reads the data from all the replicas to determine the latest data. The coordinator then returns the latest data to the client and initiates a **read repair** request. The read repair operation pushes the newer version of data to nodes with the older version.
 
-![Read repair](/img/15-03.svg)
+![Read repair](/img/15-03.png)
 
 _Read repair_
 

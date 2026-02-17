@@ -10,7 +10,7 @@ The act of distributing data across a set of nodes is called data partitioning. 
 
 A naive approach will be to use a suitable hash function that maps the data key to a number. Then, find the server by applying modulo on this number and the total number of servers. For example:
 
-![Data partitioning through simple hashing](/img/04-01.svg)
+![Data partitioning through simple hashing](/img/04-01.png)
 
 _Data partitioning through simple hashing_
 
@@ -22,7 +22,7 @@ Dynamo uses **consistent hashing** to solve these problems. The consistent hashi
 
 Consistent hashing represents the data managed by a cluster as a ring. Each node in the ring is assigned a range of data. Dynamo uses the consistent hashing algorithm to determine what row is stored to what node. Here is an example of the consistent hashing ring:
 
-![Consistent Hashing ring](/img/04-02.svg)
+![Consistent Hashing ring](/img/04-02.png)
 _Consistent Hashing ring_
 
 With consistent hashing, the ring is divided into smaller predefined ranges. Each node is assigned one of these ranges. In Dynamo's terminology, the start of the range is called a **token**. This means that each node will be assigned one token. The range assigned to each node is computed as follows:
@@ -43,7 +43,7 @@ Whenever Dynamo is serving a `put()` or a `get()` request, the first step it per
 
 MD5 hashing algorithm to the key. The output of this hashing algorithm determines within which range the data lies and hence, on which node the data will be stored. As we saw above, each node in Dynamo is supposed to store data for a fixed range. Hence, the hash generated from the data key tells us the node where the data will be stored. Here is an example showing how data gets distributed across the Consistent Hashing ring:
 
-![Distributing data on the consistent hashing ring](/img/04-03.svg)
+![Distributing data on the consistent hashing ring](/img/04-03.png)
 
 _Distributing data on the consistent hashing ring_
 
@@ -73,13 +73,13 @@ In a distributed system, any server responsible for a huge partition of data can
 
 To handle these issues, Dynamo introduced a new scheme for distributing the tokens to physical nodes. Instead of assigning a single token to a node, the hash range is divided into multiple smaller ranges, and each physical node is assigned multiple of these smaller ranges. Each of these subranges is called a Vnode. With Vnodes, instead of a node being responsible for just one token, it is responsible for many tokens (or subranges).
 
-![Comparing Consistent Hashing ring with and without Vnodes](/img/04-04.svg)
+![Comparing Consistent Hashing ring with and without Vnodes](/img/04-04.png)
 
 _Comparing Consistent Hashing ring with and without Vnodes_
 
 Practically, Vnodes are **randomly distributed** across the cluster and are generally **non-contiguous** so that no two neighboring Vnodes are assigned to the same physical node. Furthermore, nodes do carry replicas of other nodes for fault-tolerance. Also, since there can be heterogeneous machines in the clusters, some servers might hold more Vnodes than others. The figure below shows how physical nodes A, B, C, D, & E are using Vnodes of the Consistent Hash ring. Each physical node is assigned a set of Vnodes and each Vnode is replicated once.
 
-![Mapping Vnodes to physical nodes on a Consistent Hashing ring](/img/04-05.svg)
+![Mapping Vnodes to physical nodes on a Consistent Hashing ring](/img/04-05.png)
 
 _Mapping Vnodes to physical nodes on a Consistent Hashing ring_
 

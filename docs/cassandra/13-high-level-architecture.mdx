@@ -16,7 +16,7 @@ Before digging deep into Cassandra's architecture, let's first go through some o
 
 **Row:** A row is a container for columns referenced by primary key. Cassandra does not store a column that has a null value; this saves a lot of space.
 
-![Components of a Cassandra row](/img/13-01.svg)
+![Components of a Cassandra row](/img/13-01.png)
 
 _Components of a Cassandra row_
 
@@ -48,7 +48,7 @@ Let's look into mechanisms that Cassandra applies to uniquely identify rows.
 
 The **Primary key** uniquely identifies each row of a table. In Cassandra primary key has two parts:
 
-![Parts of a primary key](/img/13-02.svg)
+![Parts of a primary key](/img/13-02.png)
 
 _Parts of a primary key_
 
@@ -61,7 +61,7 @@ The partition key decides which node stores the data, and the clustering key dec
 
 As described above, clustering keys define how the data is stored within a node. We can have multiple clustering keys; all columns listed after the partition key are called clustering columns. Clustering columns specify the order that the data is arranged on a node.
 
-![Clustering key](/img/13-03.svg)
+![Clustering key](/img/13-03.png)
 
 _Clustering key_
 
@@ -69,7 +69,7 @@ _Clustering key_
 
 Partitioner is the component responsible for determining how data is distributed on the Consistent Hash ring. When Cassandra inserts some data into a cluster, the partitioner performs the first step, which is to apply a hashing algorithm to the partition key. The output of this hashing algorithm determines within which range the data lies and hence, on which node the data will be stored.
 
-![Distributing data on the Consistent Hashing ring](/img/13-04.svg)
+![Distributing data on the Consistent Hashing ring](/img/13-04.png)
 
 _Distributing data on the Consistent Hashing ring_
 
@@ -91,6 +91,6 @@ A client may connect to any node in the cluster to initiate a read or write quer
 
 As of now, we discussed the core concepts of Cassandra. Let's dig deeper into some of its advanced distributed concepts.
 
-![Client connecting to the coordinator node](/img/13-05.svg)
+![Client connecting to the coordinator node](/img/13-05.png)
 
 _Client connecting to the coordinator node_

@@ -10,7 +10,7 @@ Each node in Cassandra serves as a replica for a different range of data. Cassan
 - Replication factor
 - Replication strategy
 
-![Image](/img/14-01.svg)
+![Image](/img/14-01.png)
 
 ## Replication factor
 
@@ -24,7 +24,7 @@ The node that owns the range in which the hash of the partition key falls will b
 
 This strategy is used only for a single data center cluster. Under this strategy, Cassandra places the first replica on a node determined by the partitioner and the subsequent replicas on the next node in a clockwise manner.
 
-![Simple replication with 3 replicas](/img/14-02.svg)
+![Simple replication with 3 replicas](/img/14-02.png)
 
 _Simple replication with 3 replicas_
 
@@ -34,4 +34,4 @@ This strategy is used for multiple data-centers. Under this strategy, we can spe
 
 Additional replicas, in the same data-center, are placed by walking the ring clockwise until reaching the first node in another rack. This is done to guard against a complete rack failure, as nodes in the same rack (or similar physical grouping) tend to fail together due to power, cooling, or network issues.
 
-![Image](/img/14-03.svg)
+![Image](/img/14-03.png)
