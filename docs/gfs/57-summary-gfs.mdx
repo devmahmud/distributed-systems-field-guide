@@ -66,6 +66,27 @@ GFS chose at-least-once over exactly-once for appends because it dramatically si
 
 Despite its limitations, GFS's influence is enormous. Its core ideas live on in HDFS, and its design philosophy -- study your workload, then build the simplest system that serves it -- remains the gold standard for distributed systems design.
 
+<DesignChallenge
+  title="Design a video transcoding pipeline storage layer"
+  scenario="You need to design the storage layer for a video transcoding service. Users upload raw video files (1-50 GB each). Each upload is written once, then read by multiple transcoding workers that produce different resolutions. The system must survive machine failures without data loss."
+  hints={[
+    "Consider why GFS's large chunk size and append-optimized design are a natural fit for large video files that are written once and read sequentially.",
+    "Think about how the master's role should be limited to metadata -- video data must flow directly between clients and ChunkServers to avoid bottlenecks.",
+    "Use the lease mechanism to coordinate which ChunkServer is the primary for a given chunk during the upload, ensuring write ordering.",
+    "Consider the replication factor trade-off: 3 replicas is standard, but hot files read by many transcoding workers might benefit from additional replicas to spread read load.",
+  ]}
+>
+
+**Reference solution:**
+- **Chunk design:** Store video files as sequences of 64MB chunks across ChunkServers. A 10 GB video becomes ~160 chunks. Large chunks minimize the metadata the master must track and reduce the number of chunk handle lookups per file.
+- **Upload (write path):** The client contacts the master for chunk locations, then pushes data directly to ChunkServers. The master grants a mutation lease to one ChunkServer (the primary), which defines the write order. Data flows in a pipeline through the replica chain to maximize network utilization.
+- **Transcoding (read path):** Multiple transcoding workers read the same file concurrently. Each contacts the master for chunk locations (cached for reuse), then reads directly from ChunkServers. The master never touches data, so it doesn't become a bandwidth bottleneck.
+- **Fault tolerance:** Each chunk is replicated 3x across different machines (and ideally racks). Checksums (32-bit per 64KB block) detect corruption on reads. If a ChunkServer fails, the master detects it via missed heartbeats and re-replicates under-replicated chunks.
+- **Hot file optimization:** For popular videos read by many workers simultaneously, increase the replication factor to spread read load across more ChunkServers.
+- **Consistency:** Since uploads are write-once (no concurrent appends), GFS's relaxed consistency model is not a concern here. Each chunk is written atomically and becomes immutable after upload.
+
+</DesignChallenge>
+
 ## References and further reading
 
 - [GFS paper](https://research.google/pubs/pub51/) -- the original 2003 paper

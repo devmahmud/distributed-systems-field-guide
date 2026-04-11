@@ -1,0 +1,154 @@
+---
+title: "Design a File System for Petabyte-Scale Data"
+sidebar_position: 4
+---
+
+## The problem
+
+You work at a company that processes massive amounts of data: web crawl archives, satellite imagery, genomics datasets, and application logs. Your data pipeline generates **petabytes** of files. Individual files are large -- typically hundreds of megabytes to several gigabytes each. Files are written once and then read many times, usually sequentially from beginning to end (e.g., a MapReduce job scanning an entire file).
+
+You run a cluster of **10,000 commodity machines**. At this scale, hardware failure is not an exception -- it is a statistical certainty. On any given day, several machines will crash, several disks will fail, and a network switch will flap. Your file system must handle all of this transparently.
+
+The requirements:
+
+- **Petabyte-scale storage** across thousands of machines
+- **Large files** (100 MB to multi-GB) -- small files are rare
+- **Write-once, read-many** access pattern -- no random writes, no concurrent writers to the same file
+- **Sequential read throughput** is far more important than random read latency
+- **Automatic fault tolerance** -- data survives machine failures without manual intervention
+- **High aggregate bandwidth** -- the system should saturate the network when many clients read simultaneously
+
+What you do NOT need:
+
+- POSIX compliance or low-latency file access
+- Support for millions of small files
+- Random writes within a file
+- File locking or concurrent writer support
+
+## Key requirements to identify
+
+| Requirement | What it implies |
+|---|---|
+| Petabyte scale, 10K machines | Data must be **chunked and distributed** across machines |
+| Large files, sequential reads | Use **large chunk sizes** (64 MB+) to amortize metadata overhead and reduce seeks |
+| Write-once, read-many | Simplifies consistency -- no concurrent write conflicts |
+| Hardware failures daily | **Replicate each chunk** to 3+ machines across different racks |
+| High aggregate bandwidth | Clients should read from **the nearest replica** to distribute load |
+| Simple metadata (not millions of small files) | A **single master** can hold all metadata in memory |
+
+## The design approach
+
+Split every file into large, fixed-size **chunks** (say 64 MB). Store each chunk on a regular Linux file system on a commodity machine (a "chunk server" or "data node"). A central **master node** maintains the mapping from file names to chunk lists and from chunks to their physical locations. The master holds all of this metadata in memory for fast lookups.
+
+Why a single master? Because the metadata is small relative to the data. If files average 256 MB and chunks are 64 MB, a petabyte of data is roughly 4 million chunks. The metadata for 4 million chunks fits comfortably in RAM. The master is the simplest correct design -- it avoids the complexity of distributed consensus for metadata operations.
+
+For fault tolerance, replicate each chunk on three different machines, preferably across two racks. When a chunk server fails (detected via missed **heartbeats**), the master knows which chunks it held and re-replicates them from surviving replicas to other servers.
+
+Writes use a **pipeline** rather than fan-out: the client sends data to the nearest replica, which forwards it to the next, which forwards it to the third. This avoids the client's network link becoming a bottleneck.
+
+A **write-ahead log** on the master (called the operation log) records every metadata change before it is applied. If the master crashes, it replays the log to recover state. Periodic checkpoints truncate the log.
+
+<ThinkFirst question="Before reading the solution, think about the single-master design. It simplifies consistency enormously, but what are its failure modes? What happens when the master crashes? What happens when the master's memory is full? How would you make the master highly available?">
+
+The master is the critical weakness. Consider a shadow master that replays the operation log in near-real-time and can take over if the primary fails. For the memory limit, consider scaling up (bigger machines are cheaper than distributed metadata consensus) or, as Google eventually did, splitting the namespace across multiple masters.
+
+</ThinkFirst>
+
+## How the industry solved it
+
+Google built **GFS** (Google File System) in 2003, and the open-source community built **HDFS** (Hadoop Distributed File System) as a faithful reimplementation. Both follow the same fundamental architecture.
+
+### Google File System (GFS)
+
+GFS introduced the single-master, many-chunkserver architecture that defined a generation of distributed storage systems.
+
+Start here: [GFS Introduction](/docs/gfs/google-file-system-introduction)
+
+```mermaid
+graph TB
+    Client[Client Application]
+    Master[GFS Master - metadata in RAM]
+
+    Client -->|1. File name, chunk index| Master
+    Master -->|2. Chunk handle, replica locations| Client
+    Client -->|3. Read/write data| CS1
+
+    subgraph "Chunk Servers"
+        CS1[Chunk Server 1]
+        CS2[Chunk Server 2]
+        CS3[Chunk Server 3]
+        CS4[Chunk Server 4]
+        CS5[Chunk Server 5]
+    end
+
+    CS1 -->|Heartbeat| Master
+    CS2 -->|Heartbeat| Master
+    CS3 -->|Heartbeat| Master
+    CS4 -->|Heartbeat| Master
+    CS5 -->|Heartbeat| Master
+
+    subgraph "Chunk C1 replicas"
+        CS1 --- R1[Replica]
+        CS3 --- R2[Replica]
+        CS5 --- R3[Replica]
+    end
+```
+
+Key design decisions:
+
+- **64 MB chunk size** -- much larger than typical file system blocks. Reduces metadata size and the number of interactions with the master. See [Single Master and Large Chunk Size](/docs/gfs/single-master-and-large-chunk-size).
+- **Operation log** -- the master's WAL and the definitive record of metadata changes. See [Metadata](/docs/gfs/metadata).
+- **Lease-based mutation ordering** -- the master grants a lease to one replica (the "primary"), which determines the order of mutations. See [Write Operation](/docs/gfs/anatomy-of-a-write-operation).
+- **Record append** -- GFS's most distinctive operation, allowing multiple clients to append to the same file concurrently with at-least-once semantics. See [Append Operation](/docs/gfs/anatomy-of-an-append-operation).
+
+Deep dive on fault tolerance: [Fault Tolerance, HA, and Data Integrity](/docs/gfs/fault-tolerance-high-availability-and-data-integrity)
+
+### Hadoop Distributed File System (HDFS)
+
+HDFS is the open-source implementation of the GFS paper, built as the storage layer for the Hadoop ecosystem. The architecture is nearly identical: a **NameNode** (master) holds metadata in memory, and **DataNodes** (chunk servers) store blocks of data.
+
+Start here: [HDFS Introduction](/docs/hdfs/hadoop-distributed-file-system-introduction)
+
+Key differences from GFS:
+
+- HDFS focuses on **write-once, read-many** without GFS's record append operation
+- HDFS added a **high-availability mode** with a standby NameNode that replays the edit log in real-time. See [HDFS High Availability](/docs/hdfs/hdfs-high-availability-ha).
+- Block size is typically **128 MB** (larger than GFS's 64 MB)
+- Uses **rack-aware replication**: first replica on the local node, second on a different node in the same rack, third on a node in a different rack. See [Deep Dive](/docs/hdfs/deep-dive).
+
+Deep dive: [Write Operation](/docs/hdfs/anatomy-of-a-write-operation) | [Read Operation](/docs/hdfs/anatomy-of-a-read-operation) | [Fault Tolerance](/docs/hdfs/fault-tolerance)
+
+## Key patterns used
+
+| Pattern | Why it is needed | Reference |
+|---|---|---|
+| Write-Ahead Log | Master durability -- recover metadata after crash by replaying the operation log | [Pattern](/docs/system-design-patterns/86-5-write-ahead-log) |
+| Heartbeat | Detect failed chunk/data nodes and trigger re-replication | [Pattern](/docs/system-design-patterns/90-9-heartbeat) |
+| Checksum | Verify data integrity -- detect bit rot on disk | [Pattern](/docs/system-design-patterns/95-14-checksum) |
+| Leader and Follower | Primary replica orders mutations; followers replicate | [Pattern](/docs/system-design-patterns/85-4-leader-and-follower) |
+| Lease | Master grants time-limited authority to the primary chunk server | [Pattern](/docs/system-design-patterns/89-8-lease) |
+| Split Brain | Prevent two NameNodes from both acting as active (HDFS HA fencing) | [Pattern](/docs/system-design-patterns/93-12-split-brain) |
+| Fencing | Kill the old active NameNode before the standby takes over | [Pattern](/docs/system-design-patterns/94-13-fencing) |
+
+## The single-master tradeoff
+
+Both GFS and HDFS bet on a single master, and this bet has consequences:
+
+**Advantages**: Simplicity, strong consistency for metadata, easy reasoning about correctness.
+
+**Disadvantages**: The master is a scalability bottleneck (it limits the total number of files) and a single point of failure (mitigated by standby/shadow masters). Google eventually outgrew single-master GFS and built successors with distributed metadata. See [Criticism on GFS](/docs/gfs/criticism-on-gfs).
+
+<DesignChallenge
+  title="Variation: Design a distributed file system for small files"
+  scenario="Your platform hosts 500 million user-uploaded photos, each 200 KB to 5 MB. Users upload 10,000 photos per second and read 100,000 per second. Reads must be low-latency (under 50 ms). Unlike GFS/HDFS, you have many small files rather than few large files."
+  hints={[
+    "With 500 million files and 64 MB chunks, most chunks are nearly empty. How does this affect the master's memory usage?",
+    "Could you pack multiple small files into a single large blob and maintain an index? What systems use this approach (think Facebook's Haystack)?",
+    "The read pattern is random (any photo at any time), not sequential. How does this change the storage hardware requirements?",
+    "Would a single-master architecture still work with 500M files, or do you need distributed metadata?",
+  ]}
+>
+
+**Sketch approach:** GFS/HDFS are the wrong tool for this job. Instead, pack multiple photos into large "volume" files (e.g., 1 GB each), and maintain a lightweight index mapping `photo_id -> (volume_id, offset, size)`. This reduces the metadata to one entry per photo (not per chunk), and volumes can be stored on GFS/HDFS or a simpler blob store. The index itself is small enough for a distributed key-value store. This is essentially the architecture Facebook described in the Haystack paper.
+
+</DesignChallenge>

@@ -59,6 +59,27 @@ When asked "How does Kafka guarantee exactly-once delivery?", the answer involve
 | **Coordination** | ZooKeeper (or KRaft in newer versions) |
 | **Open source** | Yes (Apache) |
 
+<DesignChallenge
+  title="Design a real-time fraud detection pipeline"
+  scenario="You need to design a pipeline that processes payment events from an e-commerce platform, detects anomalies within 100ms of each transaction, supports replaying historical events to retrain fraud models, and handles 500,000 events per second at peak."
+  hints={[
+    "Think about how to partition payment events so that all transactions for the same user land on the same partition -- this enables per-user pattern detection.",
+    "Use consumer groups to parallelize detection across workers, but remember ordering is only guaranteed within a partition.",
+    "For model retraining, leverage Kafka's retention and consumer offset management to replay events from any point in time without affecting live consumers.",
+    "Consider the delivery semantics trade-off: at-least-once with idempotent fraud alerts is simpler than exactly-once, but false duplicate alerts may be unacceptable.",
+  ]}
+>
+
+**Reference solution:**
+- **Topic design:** Create a `payments` topic partitioned by `user_id` hash. This ensures all transactions for a given user go to the same partition, preserving per-user ordering for sequential pattern detection. With 500K events/sec, use a high partition count (e.g., 500+) for parallelism.
+- **Write path:** Payment services produce to the topic with `acks=all` and idempotent producers enabled. Each message gets a sequence number; the broker deduplicates retries. This guarantees exactly-once publishing even under producer failures.
+- **Detection consumers:** A dedicated consumer group runs fraud detection. Each consumer reads from assigned partitions, maintaining per-user state. The high-water mark ensures consumers only see fully committed messages -- no risk of reading uncommitted data that might be rolled back.
+- **Replay for retraining:** A separate consumer group with its own offsets reads the same partitions. Reset offsets to replay historical data (Kafka's segmented log retains data based on retention policy). Live detection is unaffected because consumer groups are independent.
+- **Delivery semantics:** Use at-least-once delivery (commit offsets after processing). Make fraud alerts idempotent by keying on transaction ID -- duplicate alerts for the same transaction are deduplicated downstream.
+- **Failure handling:** If a detection consumer crashes, the consumer group rebalances and another member takes over its partitions. The new consumer resumes from the last committed offset, reprocessing at most a few seconds of events.
+
+</DesignChallenge>
+
 ## References and further reading
 
 - [Confluent Kafka documentation](https://docs.confluent.io/current/kafka/design.html)

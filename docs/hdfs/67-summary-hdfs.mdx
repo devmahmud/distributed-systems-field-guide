@@ -70,6 +70,27 @@ The scalability ceiling (number of files limited by NameNode memory) remains a f
 | **Failure recovery** | ZooKeeper-based HA with automatic failover |
 | **Open source** | Yes (Apache Hadoop) |
 
+<DesignChallenge
+  title="Design a data lake for a social media platform"
+  scenario="You need to design a data lake that stores user activity logs (clicks, views, posts) for a social media platform with 200 million daily active users. Logs are ingested continuously and processed by daily MapReduce analytics jobs. The system must scale to petabytes and tolerate rack-level failures."
+  hints={[
+    "Think about why HDFS's write-once, append-only model is a natural fit for immutable log data -- no need for random writes or concurrent writers.",
+    "Consider how rack-aware replica placement protects against correlated failures when an entire rack loses power or network.",
+    "The NameNode is the scalability bottleneck -- think about how HDFS Federation can help when file counts grow into the billions.",
+    "Balance the block size trade-off: larger blocks reduce NameNode memory pressure but increase the minimum storage overhead per small file.",
+  ]}
+>
+
+**Reference solution:**
+- **Ingestion model:** Activity logs are written as large, append-only files (one per hour per event type). HDFS's single-writer model is a perfect fit -- each ingestion job holds a lease on its file, preventing conflicts. The write-ahead log (EditLog) on the NameNode records every file creation and block allocation.
+- **Block placement:** Use 128MB blocks with a replication factor of 3. HDFS's rack-aware placement ensures replicas span at least two racks -- if an entire rack fails, every block remains available from replicas on other racks. DataNode heartbeats let the NameNode detect failures and trigger re-replication.
+- **Analytics processing:** MapReduce jobs achieve data locality by scheduling tasks on nodes that hold the relevant blocks. Large blocks (128MB) mean each mapper processes substantial data, reducing scheduling overhead. The NameNode serves block location metadata from memory for fast job planning.
+- **NameNode HA:** Deploy Active and Standby NameNodes sharing the EditLog via a quorum journal. If the active fails, the standby replays the EditLog and takes over. Fencing (STONITH) prevents the old active from corrupting state -- the split-brain pattern in action.
+- **Scaling metadata:** At petabyte scale with billions of small files, a single NameNode's memory becomes the bottleneck. Use HDFS Federation to split the namespace across multiple NameNodes, each managing an independent portion.
+- **Data integrity:** Checksums are computed per 512-byte chunk during writes and verified on every read. Corrupt blocks are automatically re-replicated from healthy replicas, ensuring silent corruption doesn't propagate through analytics results.
+
+</DesignChallenge>
+
 ## References and further reading
 
 - [HDFS paper](https://storageconference.us/2010/Papers/MSST/Shvachko.pdf)

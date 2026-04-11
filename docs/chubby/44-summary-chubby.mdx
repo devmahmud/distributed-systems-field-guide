@@ -59,6 +59,27 @@ Chubby is designed for locks held for **hours or days** (like "who is the leader
 | **Consensus algorithm** | Paxos |
 | **Open-source equivalent** | Apache ZooKeeper |
 
+<DesignChallenge
+  title="Design a service registry for microservices"
+  scenario="You need to design a service registry for a platform with 500 microservices. Each service must discover the endpoints of services it depends on. Stateful services (databases, caches) need leader election. Small configuration data (feature flags, routing rules) must be stored consistently and pushed to services in real time."
+  hints={[
+    "Think about how Chubby's file-system-like interface maps to service registration -- each service creates a file (ephemeral node) under a well-known directory.",
+    "Use Chubby's event notification mechanism so dependent services are notified immediately when a service's endpoints change, instead of polling.",
+    "For leader election, services compete for an exclusive lock on a Chubby file -- the lock holder is the leader, and the lock is released automatically if the leader's session expires.",
+    "Consider the session lease trade-off: shorter leases detect failures faster but generate more KeepAlive traffic across 500 services.",
+  ]}
+>
+
+**Reference solution:**
+- **Service registration:** Each service instance creates an ephemeral file under `/services/<service-name>/` (e.g., `/services/payment/instance-1`). The file contains the instance's address and port. Ephemeral files are tied to the client's session -- if the instance crashes and the session expires, the file is automatically deleted, removing the stale endpoint.
+- **Service discovery:** When service A needs to call service B, it lists the children of `/services/payment/` to find all healthy instances. Chubby's event notification (watch) mechanism pushes updates when instances are added or removed, so service A doesn't need to poll. This replaces DNS-based discovery with strongly consistent, instantly-updated lookups.
+- **Leader election:** Stateful services (e.g., a database primary) compete for an exclusive lock on a designated file like `/leaders/user-db`. The lock holder becomes the leader. If the leader crashes, its session lease expires, the lock is released, and another instance acquires it. The epoch number (generation clock) prevents the old leader from issuing stale commands after a new leader is elected -- the split-brain pattern.
+- **Configuration storage:** Feature flags and routing rules are stored as small files in Chubby (kilobytes). Writes go through Paxos (quorum of replicas must agree), guaranteeing linearizable consistency. Services watch these files and receive events when values change, enabling real-time config pushes without a separate pub/sub system.
+- **Session management:** Each of the 500 services maintains a session with the Chubby master via periodic KeepAlive messages. Session leases are time-bound -- if a service fails to renew, its session expires and all its ephemeral files and locks are released. Tune lease duration (e.g., 12 seconds) to balance between fast failure detection and KeepAlive overhead.
+- **Availability:** The Chubby cell runs 5 replicas with Paxos. Reads are served by the master alone (fast). If the master fails, the remaining replicas elect a new master. Since this is a CP system, the registry is unavailable during election (typically seconds), which is acceptable for a coordination service.
+
+</DesignChallenge>
+
 ## References and further reading
 
 - [Chubby paper](https://research.google/pubs/pub27897/) -- the original 2006 paper

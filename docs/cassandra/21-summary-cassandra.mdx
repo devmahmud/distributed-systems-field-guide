@@ -57,6 +57,27 @@ Cassandra uses **last-write-wins** instead of [vector clocks](/docs/system-desig
 | **Storage engine** | MemTable → SSTable (log-structured merge) |
 | **Open source** | Yes (Apache) |
 
+<DesignChallenge
+  title="Design a time-series metrics store for IoT"
+  scenario="You need to design a time-series metrics store for an IoT platform with 10,000 sensors, each reporting every second -- producing 1 million writes per second. Queries retrieve metrics by sensor ID and time range. The system must tolerate full data center failures without downtime."
+  hints={[
+    "Think about how the data model maps to Cassandra's column families -- sensor ID as partition key, timestamp as clustering column.",
+    "Use tunable consistency to favor availability on writes (W=1 or LOCAL_QUORUM) since time-series data is append-only and idempotent.",
+    "Configure replication with NetworkTopologyStrategy so each DC has independent replicas -- reads can be served locally.",
+    "Consider the compaction trade-off: time-window compaction avoids rewriting historical data, but increases read amplification for wide time ranges.",
+  ]}
+>
+
+**Reference solution:**
+- **Data model:** Partition key = `sensor_id`, clustering column = `timestamp` (descending). Each row contains one sensor's readings, naturally sorted by time. This maps directly to Cassandra's wide-row model inherited from BigTable.
+- **Write path:** Writes go to the commit log (write-ahead log) then the MemTable. With 1M writes/sec, use `LOCAL_ONE` consistency for writes to minimize latency. Last-write-wins conflict resolution is safe here since each sensor writes its own data.
+- **Replication:** Use `NetworkTopologyStrategy` with replication factor 3 per DC. Gossip protocol propagates cluster state across DCs. During a DC failure, hinted handoff stores writes for downed nodes, and read repair corrects stale replicas when the DC recovers.
+- **Reads:** Query by partition key (sensor_id) with clustering column range (time range) -- this is a single-partition query, the fastest read pattern. Bloom filters on SSTables skip irrelevant files.
+- **Compaction:** Use Time-Window Compaction Strategy (TWCS) so SSTables group by time window. Old windows are never recompacted, reducing write amplification for append-only workloads.
+- **TTL:** Set a TTL on writes (e.g., 90 days) so old data expires automatically, avoiding manual cleanup.
+
+</DesignChallenge>
+
 ## References and further reading
 
 - [BigTable paper](https://research.google/pubs/pub27898/)

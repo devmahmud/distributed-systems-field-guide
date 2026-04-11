@@ -1,0 +1,229 @@
+---
+title: 'The Consistency Spectrum: From Eventually Consistent to Linearizable'
+sidebar_position: 2
+---
+
+Consistency is not a binary choice. The seven systems in this course span the entire consistency spectrum, and each chose its position for specific, defensible reasons. Understanding *why* each system landed where it did -- not just *what* consistency it offers -- is what separates a surface-level answer from a deep one in an interview.
+
+## The spectrum at a glance
+
+```mermaid
+graph LR
+    subgraph "Weaker Consistency"
+        EC["Eventual<br/><b>Dynamo</b>"]
+        TC["Tunable<br/><b>Cassandra</b>"]
+    end
+    subgraph "Middle Ground"
+        RC["Relaxed<br/><b>GFS</b>"]
+    end
+    subgraph "Stronger Consistency"
+        SC1["Strong per-partition<br/><b>Kafka</b>"]
+        SC2["Strong per-tablet<br/><b>BigTable</b>"]
+        SC3["Strong per-file<br/><b>HDFS</b>"]
+    end
+    subgraph "Strongest"
+        LIN["Linearizable<br/><b>Chubby</b>"]
+    end
+
+    EC --> TC --> RC --> SC1 --> SC2 --> SC3 --> LIN
+
+    style EC fill:#ff6b6b,color:#000
+    style TC fill:#ffa06b,color:#000
+    style RC fill:#ffd06b,color:#000
+    style SC1 fill:#a0d06b,color:#000
+    style SC2 fill:#6bd0a0,color:#000
+    style SC3 fill:#6ba0d0,color:#000
+    style LIN fill:#6b6bd0,color:#fff
+```
+
+## Eventual consistency: Dynamo
+
+**Position:** Furthest toward availability on the spectrum.
+
+**The business reason:** Dynamo was built for Amazon's shopping cart. The core insight was brutally pragmatic: *a customer who sees a slightly stale cart still buys things; a customer who sees an error page leaves*. Amazon quantified this -- even brief unavailability correlated with measurable revenue loss.
+
+<ThinkFirst question="Dynamo allows conflicting writes to coexist and pushes conflict resolution to the application. Why is this acceptable for a shopping cart but would be catastrophic for, say, a bank account balance?">
+
+A shopping cart conflict results in a merged cart that might contain a few extra items -- the customer simply removes what they don't want. This is annoying but harmless. A bank balance conflict could result in money appearing or disappearing -- an irreversible error with legal and financial consequences. The *domain* determines whether eventual consistency is acceptable, not the technology.
+
+</ThinkFirst>
+
+**How it works:** Dynamo uses [vector clocks](/docs/system-design-patterns/96-15-vector-clocks) to track causality between writes. When concurrent writes create divergent versions, Dynamo stores *all* versions and presents them to the application during the next read. The application (not the database) decides how to reconcile. For shopping carts, Amazon uses a "merge all items" strategy -- the union of conflicting carts.
+
+**The cost:** Application-level conflict resolution is complex and error-prone. Every application team must understand distributed systems well enough to write correct merge logic. This is a significant operational burden that Cassandra later tried to reduce.
+
+See: [Dynamo's vector clocks and conflicting data](/docs/dynamo/vector-clocks-and-conflicting-data)
+
+## Tunable consistency: Cassandra
+
+**Position:** Spans a range -- from eventually consistent to strongly consistent per-query -- depending on the R and W parameters chosen by the client.
+
+**The business reason:** Cassandra was built at Facebook for inbox search, then evolved into a general-purpose database. Different use cases within the *same cluster* need different consistency levels. A notification counter can tolerate staleness; a financial ledger cannot.
+
+**How it works:** Cassandra uses [quorum](/docs/system-design-patterns/84-3-quorum) reads and writes with configurable consistency levels. The key formula:
+
+- **W + R > N** guarantees strong consistency (any read quorum overlaps with any write quorum)
+- **W + R ≤ N** allows eventual consistency for lower latency
+
+Where N is the replication factor, W is the number of write acknowledgments required, and R is the number of replicas read.
+
+| Cassandra Setting | W | R | Consistency | Latency | Use Case |
+|-------------------|---|---|-------------|---------|----------|
+| ONE/ONE | 1 | 1 | Eventual | Lowest | Analytics, logging |
+| QUORUM/QUORUM | N/2+1 | N/2+1 | Strong | Medium | General purpose |
+| ALL/ONE | N | 1 | Strong | Highest write | Rare writes, frequent reads |
+| LOCAL_QUORUM | Majority in local DC | Majority in local DC | Strong within DC | Low within DC | Multi-datacenter apps |
+
+**The advancement over Dynamo:** Cassandra uses last-write-wins (LWW) with timestamps as the default conflict resolution, eliminating the need for application-level merge logic. This is simpler but introduces a different problem: clock skew between nodes can cause "later" writes to overwrite "earlier" ones incorrectly.
+
+See: [Cassandra consistency levels](/docs/cassandra/cassandra-consistency-levels)
+
+## Relaxed consistency: GFS
+
+**Position:** Stronger than eventual, but weaker than traditional strong consistency. GFS defines a nuanced model with three states: *consistent*, *defined*, and *undefined*.
+
+<ThinkFirst question="GFS allows concurrent writes to the same region of a file, which can result in 'consistent but undefined' data -- all replicas have the same content, but that content is an interleaving of multiple writes. Why would Google accept this? Think about GFS's primary workload.">
+
+GFS was optimized for append-heavy workloads (web crawlers writing log data, MapReduce writing output). Most applications use record-append (atomic append to the end of the file), which provides *defined* semantics. The relaxed model for random concurrent writes exists because supporting it with strong semantics would require heavyweight distributed locking that would destroy throughput -- and almost no GFS application actually does concurrent random writes.
+
+</ThinkFirst>
+
+**The business reason:** GFS serves Google's batch processing infrastructure. Throughput on multi-gigabyte files matters far more than read-your-writes semantics. The applications (MapReduce, web crawlers) are designed to tolerate duplicate and out-of-order records.
+
+**How it works:** GFS distinguishes between:
+- **Record append** (atomic, at-least-once): the primary assigns an offset and all replicas write there. If a replica fails mid-write, the append is retried, potentially creating duplicates -- but each successful append is *defined* (all replicas agree on its content at that offset).
+- **Random write** (concurrent): multiple clients writing to the same region produces consistent-but-undefined data. Replicas agree on the bytes, but the content is an unpredictable interleaving.
+
+See: [GFS consistency model](/docs/gfs/gfs-consistency-model-and-snapshotting)
+
+## Strong consistency: BigTable, HDFS, Kafka
+
+These three systems provide strong consistency but scoped to different units -- a tablet, a file, or a partition.
+
+### BigTable: strong per-tablet
+
+**The business reason:** BigTable serves Google's latency-sensitive applications (web search indexing, Google Earth, Google Finance). Users querying a table must see the latest data. Stale search results are acceptable for web search (seconds-old index is fine), but the *index build* itself must be strongly consistent to avoid corruption.
+
+**How it works:** Each tablet (a range of rows) is served by exactly one tablet server at a time. All reads and writes for a tablet go through that single server, which provides strong consistency trivially -- there is only one writer. [Chubby](/docs/chubby/chubby-introduction) ensures that the assignment of tablets to servers is itself consistent (no two servers believe they own the same tablet).
+
+The single-server-per-tablet model means BigTable's consistency is a consequence of its architecture rather than a distributed consensus protocol running per operation.
+
+See: [BigTable components](/docs/bigtable/bigtable-components), [Working with tablets](/docs/bigtable/working-with-tablets)
+
+### HDFS: strong per-file (single-writer)
+
+**The business reason:** HDFS stores input and output for MapReduce and other batch processing frameworks. Each file is written once by a single writer and read many times. The single-writer model eliminates write conflicts entirely.
+
+**How it works:** The [NameNode](/docs/hdfs/high-level-architecture) controls all metadata and block placement. A file being written has a single client holding a lease. Writes are pipelined to DataNodes in a chain, and a write is acknowledged only after all replicas confirm. Once a file is closed, it is immutable. This write-once-read-many model provides strong consistency without any consensus protocol during normal writes.
+
+### Kafka: strong per-partition
+
+**The business reason:** Kafka was built for LinkedIn's activity stream and operational metrics. Within a single partition, messages must be strictly ordered -- if a user likes a post and then unlikes it, consumers must see those events in order or the derived state will be wrong.
+
+**How it works:** Each partition has a single leader broker that handles all reads and writes. The leader maintains a [high-water mark](/docs/system-design-patterns/88-7-high-water-mark) -- the last offset that has been replicated to all in-sync replicas (ISR). Consumers only see messages up to the high-water mark, ensuring they never read data that could be lost if the leader fails.
+
+| Kafka Setting | Guarantee | Trade-off |
+|---------------|-----------|-----------|
+| acks=0 | No durability | Fastest |
+| acks=1 | Leader has written | Leader failure can lose data |
+| acks=all, min.insync.replicas=2 | Majority-replicated | Strongest, higher latency |
+
+See: [Kafka delivery semantics](/docs/kafka/kafka-delivery-semantics)
+
+## Linearizable consistency: Chubby
+
+**Position:** Furthest toward consistency on the spectrum.
+
+**The business reason:** Chubby is a distributed lock service. If two processes both believe they hold the same lock, the invariant that the lock is supposed to protect is violated. Stale reads are not just inconvenient -- they are *correctness failures*. A DNS entry served from a stale cache might direct traffic to a decommissioned server. A master election with inconsistent lock state might produce two masters.
+
+<ThinkFirst question="Chubby could have been designed as a highly available, eventually consistent system -- after all, availability seems important for a lock service. Why did Google explicitly choose linearizability over availability?">
+
+A lock service that is available but inconsistent is worse than useless -- it is *dangerous*. If clients can acquire "locks" that don't actually provide mutual exclusion, the applications relying on those locks will silently corrupt data. It is far better for the lock service to be temporarily unavailable (applications block and retry) than to hand out conflicting locks. This is the fundamental insight behind Chubby's design: **for coordination services, correctness must never be sacrificed for availability**.
+
+</ThinkFirst>
+
+**How it works:** Chubby uses [Paxos consensus](/docs/chubby/high-level-architecture) among typically five replicas. All reads and writes go through the elected master, which is the only replica that can serve requests. The Paxos protocol ensures that all replicas agree on the sequence of operations, even in the presence of failures. Client sessions include a grace period to handle master failover without immediately invalidating all locks.
+
+See: [Chubby sessions and events](/docs/chubby/sessions-and-events), [Locks and sequencers](/docs/chubby/locks-sequencers-and-lock-delays)
+
+## The PACELC extension
+
+The [CAP theorem](/docs/system-design-patterns/97-16-cap-theorem) tells us what happens during a network partition: choose between consistency and availability. But partitions are rare. What about normal operation?
+
+The [PACELC theorem](/docs/system-design-patterns/98-17-pacelc-theorem) extends CAP: **if** there is a **P**artition, choose **A**vailability or **C**onsistency; **E**lse (normal operation), choose **L**atency or **C**onsistency.
+
+| System | During Partition (PAC) | Normal Operation (ELC) | PACELC Classification |
+|--------|----------------------|------------------------|----------------------|
+| [Dynamo](/docs/dynamo/dynamo-introduction) | Availability | Latency | PA/EL |
+| [Cassandra](/docs/cassandra/cassandra-introduction) | Availability (default) | Latency (tunable) | PA/EL (default) |
+| [GFS](/docs/gfs/google-file-system-introduction) | Consistency | Consistency | PC/EC |
+| [HDFS](/docs/hdfs/hadoop-distributed-file-system-introduction) | Consistency | Consistency | PC/EC |
+| [BigTable](/docs/bigtable/bigtable-introduction) | Consistency | Consistency | PC/EC |
+| [Kafka](/docs/kafka/kafka-introduction) | Consistency (acks=all) | Consistency | PC/EC |
+| [Chubby](/docs/chubby/chubby-introduction) | Consistency | Consistency | PC/EC |
+
+Notice the pattern: **all leader-based systems in this course choose consistency**, while the **peer-to-peer systems choose availability**. This is not a coincidence -- it is a direct consequence of the architecture. A system with a single leader naturally provides consistency (one authoritative copy) and naturally sacrifices availability when the leader is unreachable. A peer-to-peer system naturally provides availability (any node can serve requests) and naturally sacrifices consistency (multiple copies may diverge).
+
+## Practical guidance: choosing a consistency level
+
+:::tip[Interview framework]
+When an interviewer asks you to design a system, the consistency choice should flow from three questions:
+
+1. **What is the cost of a stale read?** (Inconvenience? Data corruption? Financial loss?)
+2. **What is the cost of unavailability?** (User retry? Lost revenue? Safety hazard?)
+3. **What is the read/write ratio and latency budget?**
+
+Map the answers to the spectrum:
+- Stale reads are harmless, unavailability is costly: eventual consistency (Dynamo model)
+- Depends on the operation: tunable consistency (Cassandra model)
+- Stale reads are costly, unavailability is tolerable: strong consistency (BigTable/Kafka model)
+- Stale reads are correctness violations: linearizable (Chubby model)
+:::
+
+### Decision table
+
+| If your application... | Choose | Example system model |
+|------------------------|--------|---------------------|
+| Can merge conflicting writes | Eventual | Shopping cart (Dynamo) |
+| Has mixed read/write patterns with varying freshness needs | Tunable | Social media with analytics + messaging (Cassandra) |
+| Does large sequential writes, single writer | Relaxed / strong single-writer | Log processing (GFS, HDFS) |
+| Needs strict ordering within a stream | Strong per-partition | Event streaming, change data capture (Kafka) |
+| Needs mutual exclusion or coordination | Linearizable | Leader election, distributed locking (Chubby) |
+
+## The hidden cost of strong consistency
+
+Strong consistency is not free. Every system that chooses it pays a price:
+
+1. **Latency:** Every write must be acknowledged by multiple replicas (or the single authoritative server) before returning. In GFS, the pipeline write to three chunkservers adds latency. In Chubby, Paxos requires a majority round-trip.
+
+2. **Availability:** If the leader or a quorum of replicas is unreachable, the system cannot serve writes (and often cannot serve reads either). GFS's single master is a well-known availability bottleneck.
+
+3. **Throughput:** Serializing all operations through a single leader limits write throughput to what one node can handle. BigTable mitigates this by partitioning into tablets (one leader per tablet), and Kafka mitigates it by partitioning into partitions (one leader per partition). But within a single tablet or partition, throughput is bounded by one machine.
+
+The peer-to-peer systems avoid all three costs -- any node can handle any request, there is no quorum delay, and throughput scales with node count. The price they pay is the complexity of conflict resolution.
+
+## Quiz
+
+<Quiz
+  question="Cassandra offers tunable consistency, allowing clients to choose between eventual and strong consistency per query. Under what condition does setting R=1, W=1 (with N=3) risk returning data that was never successfully written to any other replica?"
+  options={[
+    "When the coordinator node is under heavy load",
+    "When the single node that acknowledged the write fails before replicating the data via anti-entropy mechanisms",
+    "When vector clocks detect a conflict between replicas",
+    "This configuration always guarantees durability because the data is on at least one node"
+  ]}
+  correctIndex={1}
+  explanation="With W=1, a write is acknowledged after a single replica confirms. If that single replica fails before hinted handoff or anti-entropy replicates the data to other nodes, the write is lost. A subsequent read with R=1 might hit a different replica that never received the data, returning stale results -- or the data might be gone entirely. This is the extreme availability end of the spectrum: maximum speed, minimum durability. For critical data, W=QUORUM ensures at least a majority of replicas have the write before acknowledgment."
+/>
+
+<Quiz
+  question="GFS distinguishes between 'consistent' and 'defined' states for file regions. A record append that fails on one replica but succeeds on others results in the failed replica having padding at that offset. What state is this region in?"
+  options={[
+    "Defined -- because the successful replicas all agree on the data",
+    "Consistent but undefined -- because all replicas have the same bytes",
+    "Inconsistent -- because replicas have different bytes at that offset, though subsequent appends will resume from a new offset where all replicas agree",
+    "Undefined and inconsistent -- the file is considered corrupted"
+  ]}
+  correctIndex={2}
+  explanation="When a record append fails on some replicas, those replicas have padding while others have the actual data at the same offset. The replicas disagree, making the region inconsistent. However, GFS does not retry at the same offset -- it moves to a new offset and retries the append there. The result is a gap of inconsistency followed by a defined region. Applications using GFS are expected to handle these gaps by including checksums and unique record IDs, allowing readers to skip padding and duplicates."
+/>

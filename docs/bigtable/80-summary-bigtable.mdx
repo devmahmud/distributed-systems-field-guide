@@ -71,6 +71,27 @@ This comparison is gold for interviews. If asked "How would you design a wide-co
 | **Atomicity** | Per-row (no cross-row transactions) |
 | **Open source** | No (HBase is the open-source equivalent) |
 
+<DesignChallenge
+  title="Design a web crawler's URL database"
+  scenario="You need to design a database for a web crawler that stores billions of URLs. For each URL, you need to store the page content, metadata (title, language, status code), and a history of past crawls. The system must support fast lookups by URL for deduplication and batch analytics for computing page rank."
+  hints={[
+    "Think about how BigTable's row key design determines access patterns -- a reversed URL (com.example.www) groups pages from the same domain for efficient range scans.",
+    "Use column families to separate data with different access patterns: page content (large, rarely read) vs. metadata (small, frequently read).",
+    "Leverage timestamps on cells to store crawl history naturally -- each crawl writes a new version, and old versions are retained automatically.",
+    "Consider how Bloom filters on SSTables make URL deduplication fast -- checking if a URL exists avoids reading SSTables that don't contain it.",
+  ]}
+>
+
+**Reference solution:**
+- **Row key design:** Use the reversed URL (`com.example.www/page`) as the row key. Reversing groups all pages from the same domain contiguously, enabling efficient range scans for domain-level analytics. This is exactly the pattern Google used in BigTable for their web index.
+- **Column families:** Create three column families: `content` (stores raw HTML -- large, loaded only for reprocessing), `metadata` (title, status code, language -- small, accessed frequently for deduplication), and `anchor` (inbound links from other pages -- used for PageRank). Separating column families lets BigTable store them in different SSTables with different caching and compaction strategies.
+- **Crawl history via versioning:** Each cell in BigTable is versioned by timestamp. Every crawl writes a new version of the `content` and `metadata` columns. Set a garbage collection policy to retain the last N versions (e.g., 10), automatically discarding older crawl snapshots.
+- **Deduplication reads:** Before crawling a URL, check if it exists by reading the `metadata` column family. Bloom filters on each SSTable let the tablet server skip files that definitely don't contain the row key, making existence checks fast even with billions of rows.
+- **Write path:** Crawl results are written to the commit log (write-ahead log on GFS) and then inserted into the MemTable. The MemTable flushes to immutable SSTables on GFS. Compaction merges SSTables in the background to reclaim space and maintain read performance.
+- **Batch analytics:** For PageRank computation, run a full table scan over the `anchor` column family. BigTable's range-based tablet splitting means scans proceed sequentially through tablets, and the master can balance tablet assignments across tablet servers for parallel processing.
+
+</DesignChallenge>
+
 ## References and further reading
 
 - [BigTable paper](https://research.google/pubs/pub27898/) -- the original 2006 paper

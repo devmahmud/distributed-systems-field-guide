@@ -1,0 +1,147 @@
+---
+title: "Design a Message Broker That Can Replay History"
+sidebar_position: 3
+---
+
+## The problem
+
+Your company runs a microservices architecture for a ride-sharing platform. Dozens of services need to communicate: the ride-matching service emits events when a ride is assigned, the pricing service needs those events to compute fares, the analytics service needs them for dashboards, the fraud-detection service needs them for real-time scoring, and the data warehouse needs them for batch processing.
+
+Traditional message queues (like RabbitMQ) delete messages once consumed. But your fraud-detection team just deployed a new ML model and needs to **reprocess the last 3 days of ride events** through it. Your data warehouse team runs nightly batch jobs that consume the same events the real-time services already processed. And when a consumer crashes and restarts, it needs to pick up exactly where it left off.
+
+The requirements:
+
+- **2 million messages per second** aggregate throughput
+- **7-day message retention** -- messages are not deleted after consumption
+- **Multiple independent consumer groups** reading the same stream at different speeds
+- **Replay capability** -- any consumer can rewind to any point in the retention window
+- **Ordering guarantees** within a logical partition (e.g., all events for one ride stay in order)
+- **At-least-once delivery** with support for exactly-once semantics where needed
+- **Horizontal scalability** -- add more machines to increase throughput
+
+## Key requirements to identify
+
+| Requirement | What it implies |
+|---|---|
+| Messages retained after consumption | This is a **log**, not a queue -- append-only, immutable |
+| Multiple independent consumers | Consumers maintain their own **offsets** (positions) in the log |
+| Replay capability | The log must be **seekable** by offset or timestamp |
+| 2M messages/sec | Must **partition** the log across many machines for parallel I/O |
+| Ordering within a partition | Messages in a partition use **append-only sequential writes** |
+| Fault tolerance | Each partition must be **replicated** across multiple brokers |
+| Exactly-once semantics | Need **idempotent producers** and **transactional writes** |
+
+## The design approach
+
+Forget everything you know about traditional message queues. Those systems track which messages have been delivered to which consumer, maintain per-message acknowledgment state, and delete messages once acknowledged. That model breaks down at 2M messages/sec with 7-day retention.
+
+Instead, think of the message broker as a **distributed commit log**. Each topic is split into **partitions**, and each partition is an ordered, append-only sequence of messages. A message's position in the partition is its **offset** -- a monotonically increasing integer. Producers append to the end; consumers read sequentially from any offset they choose.
+
+This design is brilliant for several reasons. Writes are sequential appends -- the fastest possible I/O pattern. Reads are sequential scans. There is no per-message state to track. Retention is just deleting old log segments by timestamp. Replay is just seeking to an earlier offset.
+
+For partitioning, you hash a message key (e.g., `ride_id`) to determine the partition. All messages with the same key go to the same partition, preserving order. Different keys may go to different partitions, enabling parallelism.
+
+For fault tolerance, each partition has one **leader** replica and multiple **follower** replicas. All reads and writes go through the leader. Followers pull data from the leader and stay in sync. The set of followers that are fully caught up is the **In-Sync Replica set (ISR)**. A message is considered "committed" only when all ISR members have it.
+
+<ThinkFirst question="Before reading the solution, consider: how would you track which messages each consumer has processed? In a traditional queue, the broker tracks this. In a log-based system with millions of messages per second, can the broker afford to track per-message acknowledgment state for every consumer?">
+
+The key insight is that a consumer only needs to store a single integer per partition -- its current offset. Since the log is ordered, knowing "I have processed up to offset 47,382" implicitly means all earlier messages are done. This is far cheaper than per-message tracking.
+
+</ThinkFirst>
+
+## How the industry solved it
+
+LinkedIn built **Apache Kafka** to solve exactly this problem. Kafka treats messaging as a distributed commit log problem rather than a message queue problem, and this architectural choice is the source of its scalability.
+
+Start here: [Kafka Introduction](/docs/kafka/kafka-introduction)
+
+### Architecture overview
+
+```mermaid
+graph TB
+    P1[Producer 1] --> B1[Broker 1]
+    P2[Producer 2] --> B2[Broker 2]
+    P3[Producer 3] --> B3[Broker 3]
+
+    subgraph "Topic: ride-events (3 partitions)"
+        subgraph "Partition 0 - Leader on B1"
+            B1 --> L0["[0,1,2,3,4,5,6...]"]
+        end
+        subgraph "Partition 1 - Leader on B2"
+            B2 --> L1["[0,1,2,3,4,5...]"]
+        end
+        subgraph "Partition 2 - Leader on B3"
+            B3 --> L2["[0,1,2,3...]"]
+        end
+    end
+
+    L0 --> CG1[Consumer Group A - Real-time]
+    L1 --> CG1
+    L2 --> CG1
+
+    L0 --> CG2[Consumer Group B - Analytics]
+    L1 --> CG2
+    L2 --> CG2
+```
+
+### The commit log
+
+Every partition is a structured commit log stored as a series of **segment files** on disk. Each segment is an append-only file. Old segments are deleted when they fall outside the retention window. This is Kafka's core abstraction.
+
+Deep dive: [Kafka Deep Dive](/docs/kafka/kafka-deep-dive) and the [Segmented Log pattern](/docs/system-design-patterns/87-6-segmented-log)
+
+### Consumer groups
+
+A **consumer group** is a set of consumers that cooperate to consume a topic. Each partition is assigned to exactly one consumer in the group. If you have 6 partitions and 3 consumers in a group, each consumer handles 2 partitions. If a consumer dies, its partitions are rebalanced to the remaining consumers.
+
+Different consumer groups are completely independent. Group A (real-time processing) and Group B (batch analytics) each maintain their own offsets and consume at their own pace. This is how Kafka supports multiple independent consumers on the same data.
+
+Deep dive: [Consumer Groups](/docs/kafka/consumer-groups)
+
+### Replication and the high-water mark
+
+Each partition is replicated across multiple brokers. The leader handles all reads and writes. Followers pull data from the leader. The **high-water mark** is the offset of the last message replicated to all ISR members. Consumers can only read up to the high-water mark -- this prevents them from reading data that might be lost if the leader fails before replication completes.
+
+Deep dive: [Kafka Workflow](/docs/kafka/kafka-workflow) and the [High-Water Mark pattern](/docs/system-design-patterns/88-7-high-water-mark)
+
+### Coordination
+
+Kafka relies on **ZooKeeper** (or in newer versions, KRaft) for controller election, broker membership, and topic metadata. The **controller broker** is responsible for partition leader election when a broker fails.
+
+Deep dive: [Role of ZooKeeper](/docs/kafka/role-of-zookeeper) | [Controller Broker](/docs/kafka/controller-broker)
+
+## Key patterns used
+
+| Pattern | Why it is needed | Reference |
+|---|---|---|
+| Segmented Log | Store the commit log as a series of files for efficient retention and cleanup | [Pattern](/docs/system-design-patterns/87-6-segmented-log) |
+| High-Water Mark | Prevent consumers from reading unreplicated (potentially lost) data | [Pattern](/docs/system-design-patterns/88-7-high-water-mark) |
+| Leader and Follower | Ensure a single writer per partition for ordering; replicate for fault tolerance | [Pattern](/docs/system-design-patterns/85-4-leader-and-follower) |
+| Write-Ahead Log | The commit log itself IS a write-ahead log for the message data | [Pattern](/docs/system-design-patterns/86-5-write-ahead-log) |
+| Heartbeat | Detect broker failures and trigger leader re-election | [Pattern](/docs/system-design-patterns/90-9-heartbeat) |
+| Split Brain | Prevent two brokers from believing they are the leader of the same partition | [Pattern](/docs/system-design-patterns/93-12-split-brain) |
+
+## Delivery semantics
+
+Kafka supports three delivery guarantees, and understanding when to use each is critical:
+
+- **At-most-once**: Consumer commits offset before processing. Fast but may lose messages on crash.
+- **At-least-once**: Consumer processes then commits. Safe but may produce duplicates on crash.
+- **Exactly-once**: Uses idempotent producers and transactional writes. Strongest guarantee, slight overhead.
+
+Deep dive: [Kafka Delivery Semantics](/docs/kafka/kafka-delivery-semantics)
+
+<DesignChallenge
+  title="Variation: Design an event sourcing system"
+  scenario="You are building an event-sourced banking application. Every account state change (deposit, withdrawal, transfer) is stored as an immutable event. The current balance is derived by replaying all events for an account. You need strong ordering per account, exactly-once processing, and the ability to rebuild the entire account state from the event log."
+  hints={[
+    "How does event sourcing change the retention requirement compared to Kafka's default 7-day retention?",
+    "If the event log IS the source of truth (not a derived cache), what happens to your availability and durability requirements?",
+    "How would you handle the read performance problem when an account has millions of events and you need the current balance?",
+    "What partitioning key ensures all events for one account are ordered?",
+  ]}
+>
+
+**Sketch approach:** Use Kafka-style partitioning with `account_id` as the partition key to guarantee per-account ordering. Set retention to infinite -- the log is the source of truth. To avoid replaying millions of events on every balance check, periodically snapshot the account state (e.g., every 1000 events) and replay only from the last snapshot. Use exactly-once semantics with transactional producers for transfers that touch multiple accounts. The snapshotting pattern is essentially the same as SSTable compaction -- you are merging a long history into a summary.
+
+</DesignChallenge>

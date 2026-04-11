@@ -1,0 +1,141 @@
+---
+title: "Design a Database for Billions of Rows"
+sidebar_position: 2
+---
+
+## The problem
+
+You are building an analytics platform for a mobile gaming company. Every user action -- every tap, swipe, purchase, and level completion -- is recorded as an event. Each event has a timestamp, a user ID, a device type, and a variable set of attributes that differ by event type (a purchase event has `price` and `item_id`; a level-completion event has `score` and `time_spent`).
+
+The numbers are large and growing fast:
+
+- **2 billion new events per day** (roughly 25,000 writes per second sustained, with spikes to 100K/sec)
+- **500 TB of total data** and growing
+- Events are **append-only** -- once written, they are never updated
+- Reads query by user ID and time range: "give me all events for user X in the last 7 days"
+- The schema varies between event types -- some events have 5 attributes, others have 50
+
+A traditional relational database cannot handle this. A single MySQL instance tops out at a few terabytes and cannot sustain 25K writes/sec. Sharding a relational database is possible but painful -- you lose joins, transactions become distributed, and schema changes require coordinating across hundreds of shards.
+
+You need a database designed from the ground up for this workload: write-heavy, append-mostly, read-by-row-key, variable schema, petabyte scale.
+
+## Key requirements to identify
+
+| Requirement | What it implies |
+|---|---|
+| Billions of rows, petabyte scale | Must **partition data** across many machines automatically |
+| Write-heavy, append-mostly | Optimize the write path -- sequential I/O, no random seeks on write |
+| Variable schema | A **column-family** or wide-column model, not a rigid relational schema |
+| Read by row key + time range | Row key design is critical -- must support efficient **range scans** |
+| No updates to existing data | **Immutable on-disk structures** (SSTables) work perfectly |
+| High availability | **Replication** across nodes and racks; tolerate machine failures |
+
+## The design approach
+
+The write path is the first thing to optimize. Writing directly to sorted on-disk files would require random I/O (inserting into the middle of a sorted structure). Instead, buffer writes in an in-memory sorted structure (a **MemTable**), and when it reaches a threshold, flush it as a sorted, immutable file (an **SSTable**) to disk. Writes to the MemTable are sequential and fast. A **write-ahead log** (WAL) ensures durability if the process crashes before the flush.
+
+Reads are trickier. The data you need might be spread across the MemTable and dozens of SSTables on disk. You need to merge results from all of them. To avoid checking every SSTable for a key that does not exist in it, attach a **Bloom filter** to each SSTable -- a probabilistic structure that tells you "definitely not here" or "maybe here" in constant time.
+
+Over time, you accumulate many small SSTables. **Compaction** merges them into fewer, larger files, discarding tombstones (delete markers) and reducing read amplification.
+
+For the data model, think in terms of **column families**. Each row has a row key (e.g., `userID`), and each column family groups related columns. Within a column family, columns are sorted, and you can have millions of columns per row. This is ideal for time-series data: use `userID` as the row key and `timestamp` as the column name within a column family.
+
+<ThinkFirst question="Before reading the solution, consider: how would you design the row key for time-series event data? What happens if you use just the user ID -- will the data be distributed evenly? What if some users generate 1000x more events than others?">
+
+Consider a composite row key like `userID#date_bucket` that both distributes load and enables efficient range queries. For very hot users, you might need to add a shard suffix. Think about what happens during compaction when some rows are enormous.
+
+</ThinkFirst>
+
+## How the industry solved it
+
+Two systems pioneered this design, and one open-source system brought it to the masses:
+
+### Google's BigTable
+
+Google built **BigTable** to store web indexing data, Google Earth imagery, and Google Analytics events -- all workloads with the same characteristics as yours. BigTable introduced the sorted-string-table (SSTable) storage engine and the column-family data model that became the foundation for an entire class of databases.
+
+Start here: [BigTable Introduction](/docs/bigtable/bigtable-introduction)
+
+BigTable's architecture separates the storage layer (GFS) from the compute layer (tablet servers). A master server assigns **tablets** (contiguous ranges of rows) to tablet servers. Each tablet server manages reads and writes for its assigned tablets, using MemTables and SSTables.
+
+Deep dive: [Partitioning and Architecture](/docs/bigtable/partitioning-and-high-level-architecture) | [SSTable](/docs/bigtable/sstable) | [BigTable Components](/docs/bigtable/bigtable-components)
+
+### Apache Cassandra
+
+**Cassandra** combines BigTable's storage engine with Dynamo's distribution model. It uses SSTables and MemTables for the storage layer but replaces BigTable's single-master tablet assignment with Dynamo-style consistent hashing and gossip-based membership. This makes it fully decentralized -- no single point of failure.
+
+Start here: [Cassandra Introduction](/docs/cassandra/cassandra-introduction)
+
+```mermaid
+graph TB
+    subgraph "Write Path"
+        W[Write Request] --> CL[Commit Log / WAL]
+        CL --> MT[MemTable - in memory, sorted]
+        MT -->|Threshold reached| F[Flush]
+        F --> SST1[SSTable 1 - immutable, sorted]
+        F --> SST2[SSTable 2]
+        F --> SST3[SSTable 3]
+    end
+
+    subgraph "Read Path"
+        R[Read Request] --> MT
+        R --> BF1[Bloom Filter 1]
+        R --> BF2[Bloom Filter 2]
+        R --> BF3[Bloom Filter 3]
+        BF1 -->|Maybe| SST1
+        BF2 -->|No| SST2
+        BF3 -->|Maybe| SST3
+    end
+
+    subgraph "Background"
+        SST1 --> C[Compaction]
+        SST2 --> C
+        SST3 --> C
+        C --> SST4[Merged SSTable]
+    end
+```
+
+### Key differences between BigTable and Cassandra
+
+| Aspect | BigTable | Cassandra |
+|---|---|---|
+| Architecture | Single master assigns tablets | Fully decentralized (Dynamo-style ring) |
+| Consistency | Strong (single master decides) | Tunable (quorum-based) |
+| Failure model | Master is a potential bottleneck | No single point of failure |
+| Storage | GFS (distributed file system) | Local disk per node |
+| Open source | No (proprietary to Google) | Yes (Apache project) |
+
+Deep dive into Cassandra's write and read paths: [Write Operation](/docs/cassandra/anatomy-of-cassandras-write-operation) | [Read Operation](/docs/cassandra/anatomy-of-cassandras-read-operation)
+
+## Key patterns used
+
+| Pattern | Why it is needed | Reference |
+|---|---|---|
+| Write-Ahead Log | Durability for in-memory MemTable -- recover writes after a crash | [Pattern](/docs/system-design-patterns/86-5-write-ahead-log) |
+| Bloom Filters | Skip SSTables that definitely do not contain the requested key | [Pattern](/docs/system-design-patterns/82-1-bloom-filters) |
+| Consistent Hashing | Distribute rows across nodes (Cassandra) | [Pattern](/docs/system-design-patterns/83-2-consistent-hashing) |
+| Gossip Protocol | Membership and failure detection (Cassandra) | [Pattern](/docs/system-design-patterns/91-10-gossip-protocol) |
+| Quorum | Tunable consistency for reads and writes (Cassandra) | [Pattern](/docs/system-design-patterns/84-3-quorum) |
+| Heartbeat | Detect failed tablet servers (BigTable) | [Pattern](/docs/system-design-patterns/90-9-heartbeat) |
+| Checksum | Verify data integrity on disk | [Pattern](/docs/system-design-patterns/95-14-checksum) |
+
+## Compaction and tombstones
+
+Since SSTables are immutable, deletes are handled by writing a **tombstone** marker. During compaction, tombstones suppress the deleted data in older SSTables. Understanding compaction strategies (size-tiered vs. leveled) is critical for production tuning.
+
+Deep dive: [Compaction](/docs/cassandra/compaction) | [Tombstones](/docs/cassandra/tombstones)
+
+<DesignChallenge
+  title="Variation: Design a time-series metrics database"
+  scenario="You are building a monitoring system that ingests 1 million metrics per second from 100,000 servers. Each metric has a name, a set of tags (key-value pairs), a timestamp, and a numeric value. Queries are always by metric name + tag combination + time range. Data older than 90 days can be downsampled to hourly aggregates."
+  hints={[
+    "How would you design the row key to optimize for the common query pattern (metric + tags + time range)?",
+    "Time-series data has a natural TTL. How does this simplify compaction compared to a general-purpose database?",
+    "At 1M metrics/sec, even the write-ahead log becomes a bottleneck. Could you batch WAL writes? What is the durability tradeoff?",
+    "How would you implement automatic downsampling of old data without impacting write throughput?",
+  ]}
+>
+
+**Sketch approach:** Use a Cassandra-style storage engine with a composite row key of `metric_name#tag_hash#day_bucket`. This groups all data for a given metric/tag combination within a day into one row, enabling efficient range scans. Use time-windowed compaction that drops entire SSTables when the window expires (instead of scanning for individual tombstones). Implement downsampling as a background compaction pass that reads fine-grained data and writes hourly aggregates to a separate column family before dropping the originals.
+
+</DesignChallenge>

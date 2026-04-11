@@ -1,0 +1,149 @@
+---
+title: "How to Choose: A Decision Framework"
+sidebar_position: 6
+---
+
+## The problem behind the problem
+
+In a system design interview, the hardest part is not remembering how Dynamo works or how Kafka partitions data. The hardest part is hearing a set of requirements and knowing which system's architecture to reach for. This page gives you a framework for that decision.
+
+Every distributed system in this course makes a set of **fundamental tradeoffs**. Understanding those tradeoffs -- not memorizing architectures -- is what lets you design new systems from first principles.
+
+## The decision flowchart
+
+Start with the most fundamental question: **what kind of data are you storing, and how will it be accessed?**
+
+```mermaid
+flowchart TD
+    START["What is your primary need?"] --> Q1{"Large files\n(100MB+ each)?"}
+    Q1 -->|Yes| Q2{"Write-once,\nread-many?"}
+    Q2 -->|Yes| GFS["GFS / HDFS\nDistributed File System"]
+    Q2 -->|No| CUSTOM["Custom blob store\n(consider object storage)"]
+
+    Q1 -->|No| Q3{"Key-value\nlookups?"}
+    Q3 -->|Yes| Q4{"Need strong\nconsistency?"}
+    Q4 -->|No| DYNAMO["Dynamo\nAP key-value store"]
+    Q4 -->|Yes| Q5{"Data size?"}
+    Q5 -->|"Small (KBs)\nmetadata"| CHUBBY["Chubby / ZooKeeper\nCoordination service"]
+    Q5 -->|"Large\n(GBs-TBs)"| BIGTABLE["BigTable / Cassandra\nWide-column store"]
+
+    Q3 -->|No| Q6{"Event streaming /\nmessage passing?"}
+    Q6 -->|Yes| KAFKA["Kafka\nDistributed commit log"]
+    Q6 -->|No| Q7{"Coordination:\nlocks, leader\nelection?"}
+    Q7 -->|Yes| CHUBBY
+    Q7 -->|No| EVALUATE["Evaluate requirements\nagainst the table below"]
+
+    style GFS fill:#e1f5fe
+    style DYNAMO fill:#fff3e0
+    style BIGTABLE fill:#e8f5e9
+    style KAFKA fill:#fce4ec
+    style CHUBBY fill:#f3e5f5
+    style CUSTOM fill:#f5f5f5
+    style EVALUATE fill:#f5f5f5
+```
+
+## The comparison table
+
+Use this table to compare systems side by side once you have narrowed the candidates.
+
+| Dimension | Dynamo | Cassandra | BigTable | Kafka | GFS/HDFS | Chubby/ZK |
+|---|---|---|---|---|---|---|
+| **Primary use case** | Key-value store | Wide-column store | Wide-column store | Event streaming | File storage | Coordination |
+| **CAP choice** | AP | AP (tunable) | CP | CP (per partition) | CP | CP |
+| **Consistency** | Eventual | Tunable | Strong | Strong (per partition) | Strong (metadata) | Strong |
+| **Data model** | Key -> blob | Row key -> column families | Row key -> column families | Topic -> partitions -> messages | File -> chunks | Path -> small data |
+| **Write pattern** | Random key-value | Random by row key | Random by row key | Append-only log | Append-only file | Rare writes |
+| **Read pattern** | Point lookup by key | Row key + range scan | Row key + range scan | Sequential scan by offset | Sequential file read | Point read by path |
+| **Architecture** | Decentralized ring | Decentralized ring | Master + tablet servers | Controller + brokers | Master + chunk servers | Leader + replicas |
+| **Single point of failure?** | No | No | Master (mitigated) | Controller (mitigated) | Master (mitigated) | Leader (mitigated) |
+| **Typical data size** | KBs per value | KBs-MBs per row | KBs-MBs per row | Bytes-KBs per message | MBs-GBs per file | Bytes-KBs per node |
+| **Scale** | Millions of keys | Billions of rows | Billions of rows | Millions of msgs/sec | Petabytes of files | Small metadata |
+
+## Three fundamental tradeoffs
+
+Every system design interview comes down to understanding these tradeoffs.
+
+### 1. Consistency vs. availability (CAP/PACELC)
+
+This is the first fork in the road. Ask yourself: **if a network partition happens, should the system keep serving (possibly stale) responses, or should it refuse to serve until the partition heals?**
+
+- **Choose AP** (Dynamo, Cassandra) when: losing a write or showing stale data is costly but not dangerous. Shopping carts, social media feeds, user preferences.
+- **Choose CP** (Chubby, ZooKeeper, BigTable) when: inconsistency causes correctness violations. Locks, leader election, financial transactions, metadata coordination.
+- **Choose tunable** (Cassandra) when: different operations in the same system have different consistency needs.
+
+Deep dive: [CAP Theorem](/docs/system-design-patterns/97-16-cap-theorem) | [PACELC Theorem](/docs/system-design-patterns/98-17-pacelc-theorem)
+
+### 2. Centralized vs. decentralized architecture
+
+- **Centralized (single master)**: GFS, HDFS, BigTable, Chubby. Simpler to reason about, strong consistency is easier, but the master is a potential bottleneck and single point of failure.
+- **Decentralized (peer-to-peer)**: Dynamo, Cassandra. No single point of failure, but consistency is harder and conflict resolution is the application's problem.
+
+The pattern: systems that need strong consistency tend toward centralized architectures (it is easier to be consistent when one node is the authority). Systems that need maximum availability tend toward decentralized architectures.
+
+### 3. Storage engine: log-structured vs. page-oriented
+
+- **Log-structured (LSM tree)**: Cassandra, BigTable, Kafka. Writes are sequential appends -- extremely fast. Reads may need to merge data from multiple levels. Best for write-heavy workloads.
+- **Page-oriented (B-tree)**: Traditional databases. Writes require random I/O to update pages in place. Reads are fast (single lookup). Best for read-heavy workloads.
+
+The systems in this course overwhelmingly use log-structured storage because they are designed for write-heavy, large-scale workloads.
+
+## Pattern-to-system mapping
+
+When you identify that a problem needs a specific pattern, this table tells you which systems use it.
+
+| Pattern | Dynamo | Cassandra | BigTable | Kafka | GFS/HDFS | Chubby/ZK |
+|---|---|---|---|---|---|---|
+| [Consistent Hashing](/docs/system-design-patterns/83-2-consistent-hashing) | Yes | Yes | -- | -- | -- | -- |
+| [Quorum](/docs/system-design-patterns/84-3-quorum) | Yes | Yes | -- | -- | -- | -- |
+| [Vector Clocks](/docs/system-design-patterns/96-15-vector-clocks) | Yes | -- | -- | -- | -- | -- |
+| [Gossip Protocol](/docs/system-design-patterns/91-10-gossip-protocol) | Yes | Yes | -- | -- | -- | -- |
+| [Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) | -- | Yes | Yes | Yes | Yes | Yes |
+| [Bloom Filters](/docs/system-design-patterns/82-1-bloom-filters) | -- | Yes | Yes | -- | -- | -- |
+| [Segmented Log](/docs/system-design-patterns/87-6-segmented-log) | -- | -- | -- | Yes | -- | -- |
+| [High-Water Mark](/docs/system-design-patterns/88-7-high-water-mark) | -- | -- | -- | Yes | -- | -- |
+| [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) | -- | -- | Yes | Yes | Yes | Yes |
+| [Heartbeat](/docs/system-design-patterns/90-9-heartbeat) | -- | -- | Yes | Yes | Yes | Yes |
+| [Lease](/docs/system-design-patterns/89-8-lease) | -- | -- | -- | -- | Yes | Yes |
+| [Fencing](/docs/system-design-patterns/94-13-fencing) | -- | -- | -- | -- | Yes | Yes |
+| [Split Brain](/docs/system-design-patterns/93-12-split-brain) | -- | -- | -- | Yes | Yes | Yes |
+| [Hinted Handoff](/docs/system-design-patterns/99-18-hinted-handoff) | Yes | Yes | -- | -- | -- | -- |
+| [Merkle Trees](/docs/system-design-patterns/101-20-merkle-trees) | Yes | Yes | -- | -- | -- | -- |
+| [Read Repair](/docs/system-design-patterns/100-19-read-repair) | Yes | Yes | -- | -- | -- | -- |
+
+## How to use this in an interview
+
+When you hear a design problem in an interview, follow this process:
+
+1. **Identify the data model**: Is it key-value? Wide-column? A stream of events? Files? Small metadata?
+2. **Identify the consistency requirement**: Can you tolerate stale reads? Can you tolerate lost writes? Is exactly-once critical?
+3. **Identify the access pattern**: Point lookups? Range scans? Sequential reads? Append-only writes?
+4. **Identify the scale**: How much data? How many operations per second? How many machines?
+5. **Map to a reference architecture**: Use the flowchart and table above to find the closest match.
+6. **Adapt**: No real problem maps perfectly to one system. Combine patterns from multiple systems. Explain your tradeoffs.
+
+<ThinkFirst question="You are asked to design a real-time leaderboard for an online game with 10 million concurrent players. Scores update every second. Users query 'what is my rank?' and 'who are the top 100?' Which system(s) from this course would you draw from, and which patterns would you combine?">
+
+This is a case where no single system from this course is a perfect fit. The leaderboard is a sorted set -- not a key-value store, not a file system, not an event stream. But you can borrow patterns: consistent hashing for partitioning players across nodes, a write-ahead log for durability, and a leader-follower architecture for the sorted index. Redis's sorted sets are purpose-built for this, but in an interview, showing how you would build it from lower-level patterns demonstrates deeper understanding.
+
+</ThinkFirst>
+
+<DesignChallenge
+  title="Synthesis: Design a social media news feed"
+  scenario="Design the backend for a social media news feed. Users post content (text, images). Each user follows hundreds of other users. The feed shows the latest posts from followed users, ranked by relevance. The system serves 500 million users with 50,000 posts per second and 500,000 feed reads per second."
+  hints={[
+    "This problem touches multiple systems. Where would you store the posts themselves? The social graph (who follows whom)? The precomputed feeds?",
+    "Would you compute the feed on read (fan-out-on-read) or precompute it on write (fan-out-on-write)? What are the tradeoffs for users with 10 million followers?",
+    "Which consistency model does a news feed need? Is it acceptable for a user to see a post 30 seconds late?",
+    "How would you use Kafka-style event streaming to decouple post ingestion from feed computation?",
+    "Where does a Cassandra-style wide-column store fit for storing precomputed feed timelines?",
+  ]}
+>
+
+**Sketch approach:** This is a multi-system design.
+- **Post storage**: Cassandra-style wide-column store keyed by `user_id#timestamp` for efficient "all posts by user X" queries.
+- **Social graph**: A separate store (could be a graph database or a key-value store where `user_id -> list of followed user IDs`).
+- **Feed generation**: Kafka-style event streaming. When a user posts, an event is published. A feed-generation service consumes these events and writes precomputed feed entries to a Cassandra-style feed table keyed by `reader_user_id#timestamp`.
+- **Fan-out strategy**: Fan-out-on-write for normal users (precompute feeds for all followers). Fan-out-on-read for celebrity users with millions of followers (merge their posts at read time to avoid writing millions of feed entries per post).
+- **Consistency**: Eventual consistency is perfectly acceptable. A 30-second delay is fine for a social feed.
+
+</DesignChallenge>
