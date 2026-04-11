@@ -5,6 +5,12 @@ sidebar_position: 47
 
 Two of GFS's most consequential design decisions -- a single master and a 64MB chunk size -- were controversial even at the time. Both trade flexibility for simplicity, and understanding **why** those tradeoffs work reveals a lot about practical distributed systems design.
 
+<ThinkFirst question="How could you keep a single master design without making it a performance bottleneck? What kind of operations should be kept off the master?">
+
+The key is to keep the master off the data path entirely. Clients should only contact the master for lightweight metadata lookups (which ChunkServer holds a given chunk), then cache that information and talk directly to ChunkServers for all data reads and writes. This way the master handles only small control-plane messages while the heavy data-plane traffic bypasses it completely.
+
+</ThinkFirst>
+
 ## Single master
 
 A single master simplifies everything: it has a global view of the cluster and can make optimal chunk placement and replication decisions without distributed consensus. The risk is obvious -- it could become a bottleneck.
@@ -33,6 +39,12 @@ flowchart TD
 If an interviewer asks "Why not use multiple masters?", the answer is: GFS chose simplicity. A single master avoids the need for distributed consensus (like [Paxos](https://en.wikipedia.org/wiki/Paxos_\(computer_science\)) or Raft) on metadata operations. The tradeoff is a potential bottleneck, which Google eventually hit at scale -- leading to [Colossus](https://cloud.google.com/blog/products/storage-data-transfer/a-peek-behind-colossus-googles-file-system). In an interview, acknowledge the tradeoff and explain how you'd mitigate it (caching, batching, keeping the master off the data path).
 :::
 
+<ThinkFirst question="If you used 4KB blocks instead of 64MB chunks, how would that affect the master's memory usage and the number of client-to-master interactions?">
+
+With 4KB blocks, a 1TB file would require ~250 million block entries instead of ~16,000 chunk entries, exploding the master's memory requirements by a factor of 16,000. Clients would also need far more round-trips to the master for metadata lookups. Conversely, 1GB chunks would waste space for small files, create worse hotspot problems, and mean that a single chunk failure loses more data.
+
+</ThinkFirst>
+
 ## Chunk size
 
 64MB per chunk is roughly **16,000x** larger than a typical filesystem block (4KB). This choice has cascading benefits:
@@ -57,3 +69,15 @@ Large chunk size creates a **hotspot problem** for small files. A file smaller t
 
 This hotspot problem is worth mentioning in interviews -- it shows you understand that design decisions have downsides.
 :::
+
+<Quiz
+  question="What would happen if GFS reduced its chunk size from 64MB to 4KB (typical filesystem block size) to eliminate the small-file hotspot problem?"
+  options={[
+    "The system would work better for all file sizes with no downsides",
+    "The master would need orders of magnitude more memory to track billions of chunks, likely exceeding what fits in RAM",
+    "ChunkServers would become faster because they handle smaller units of data",
+    "Replication would become unnecessary since chunks are so small"
+  ]}
+  correctIndex={1}
+  explanation="With 4KB blocks, a 1TB file would require about 250 million block entries instead of roughly 16,000 chunk entries. The master stores ~64 bytes of metadata per chunk, so this change would explode the master's memory requirements by a factor of 16,000. Additionally, clients would need far more round-trips to the master for metadata lookups, turning it into a severe bottleneck. The large chunk size is essential to keeping the single-master design viable."
+/>

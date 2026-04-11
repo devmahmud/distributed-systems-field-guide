@@ -5,6 +5,12 @@ sidebar_position: 16
 
 In a decentralized system with no master, how does each node learn about every other node's state? Cassandra's answer: the **Gossiper** -- its implementation of the [gossip protocol](/docs/system-design-patterns/91-10-gossip-protocol).
 
+<ThinkFirst question="In a 1000-node cluster with no central coordinator, how would you ensure every node eventually learns about a new node joining? What is the time complexity of information propagation?">
+
+The gossip protocol solves this: each node periodically tells a few random peers about its state. Since each round doubles the number of informed nodes (each informed node tells new peers), information propagates in O(log N) rounds. For 1000 nodes, that is roughly 10 rounds -- or about 10 seconds at one gossip round per second.
+
+</ThinkFirst>
+
 ## How Cassandra gossips
 
 Every second, each node:
@@ -33,6 +39,12 @@ flowchart TD
     style N4 fill:#4a9,color:#fff
 ```
 
+<ThinkFirst question="Why can't Cassandra use a simple fixed-timeout heartbeat (e.g., 'if no heartbeat in 5 seconds, declare the node dead') for failure detection in a multi-data-center cluster?">
+
+Network latencies vary significantly between nodes, especially across data centers. A fixed 5-second timeout would either cause false positives for high-latency cross-DC nodes (declaring them dead when they are just slow) or be too lenient for local nodes (taking too long to detect actual failures). An adaptive algorithm that adjusts thresholds based on observed heartbeat history solves this by being strict where latency is low and lenient where it is high.
+
+</ThinkFirst>
+
 ## Node failure detection: Phi Accrual
 
 Cassandra doesn't use simple heartbeat timeouts to declare nodes dead. Instead, it uses the [Phi Accrual Failure Detector](/docs/system-design-patterns/92-11-phi-accrual-failure-detection) -- an adaptive algorithm that:
@@ -46,3 +58,13 @@ When φ exceeds the configured threshold (default: 8), the node is declared down
 :::tip[Interview angle]
 When discussing failure detection, mention that Cassandra uses Phi Accrual instead of fixed-timeout heartbeats. The key insight: binary alive/dead decisions with fixed timeouts force you to choose between fast detection (many false positives) and accuracy (slow detection). Phi Accrual gives you both by adapting to observed network behavior.
 :::
+
+<Quiz
+  question="A Cassandra cluster spans two data centers connected by a WAN link. The WAN link becomes congested, doubling cross-DC latency for 30 seconds before recovering. With the Phi Accrual Failure Detector, what happens to cross-DC node status?"
+  options={[
+    { text: "All cross-DC nodes are immediately marked as down because heartbeats arrive late.", explanation: "Phi Accrual adapts its thresholds based on historical heartbeat intervals. It already accounts for normally higher cross-DC latency, so a temporary increase is less likely to breach the threshold." },
+    { text: "The suspicion level (phi) rises but likely stays below the threshold, so nodes remain marked as up. If congestion persisted much longer, phi would eventually cross the threshold.", correct: true, explanation: "Phi Accrual tracks the distribution of inter-arrival times. Cross-DC nodes already have a wider expected range. A temporary doubling raises phi, but the adaptive threshold absorbs short-lived anomalies. Only sustained deviation triggers a down declaration." },
+    { text: "Nothing happens because gossip uses TCP, which guarantees delivery regardless of latency.", explanation: "TCP guarantees delivery order, not timeliness. Delayed heartbeats still affect failure detection regardless of the transport protocol." },
+    { text: "Cassandra switches to a fallback heartbeat mechanism for cross-DC communication.", explanation: "Cassandra does not have a fallback mechanism. Phi Accrual is the sole failure detection approach, and it handles varying latencies through its adaptive design." },
+  ]}
+/>

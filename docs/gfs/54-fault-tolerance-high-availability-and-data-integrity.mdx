@@ -5,6 +5,12 @@ sidebar_position: 54
 
 In a cluster of thousands of commodity machines, hardware failure is not an exception -- it is the steady state. Disks die, servers crash, network links flap. GFS's survival strategy rests on two simple pillars: **fast recovery** and **replication**.
 
+<ThinkFirst question="In a cluster of thousands of machines, which failure is more dangerous -- master failure or ChunkServer failure -- and why would the recovery strategies differ?">
+
+Master failure is far more dangerous because the master is a singleton that holds all metadata; losing it makes the entire cluster inaccessible. ChunkServer failure only affects the chunks on that server, and replication ensures other copies exist. Recovery strategies differ accordingly: the master needs operation log replication, checkpointing, and shadow masters for availability, while ChunkServer failure is handled simply by re-replicating affected chunks from surviving replicas to other servers.
+
+</ThinkFirst>
+
 ## Fault tolerance
 
 ### Master failure
@@ -50,6 +56,12 @@ Each chunk is replicated across multiple ChunkServers **on different racks** (de
 
 A chunk is irreversibly lost only if **all** its replicas fail before re-replication completes. Even then, the data becomes **unavailable, not corrupted** -- applications get clear errors rather than garbage data.
 
+<ThinkFirst question="How would you verify data integrity against silent disk corruption (bit rot) without comparing replicas byte-by-byte?">
+
+Each ChunkServer independently computes and stores **checksums** for small blocks of each chunk (GFS uses 32-bit checksums per 64KB block). On every read, the ChunkServer verifies the checksum before returning data; a mismatch triggers an error and re-replication from a healthy copy. Background scans of idle chunks catch corruption proactively, ensuring that bit rot in rarely-read data is detected before all replicas silently degrade.
+
+</ThinkFirst>
+
 ## Data integrity through checksums
 
 Each ChunkServer independently verifies data integrity using [checksums](/docs/system-design-patterns/95-14-checksum). Every chunk is divided into **64KB blocks**, and each block has a **32-bit checksum** stored in memory and persisted separately from user data.
@@ -71,3 +83,15 @@ Each ChunkServer independently verifies data integrity using [checksums](/docs/s
 :::tip[Interview angle]
 Data integrity checking is a universal concern. GFS uses per-block checksums; [Dynamo](/docs/dynamo/dynamo-introduction) uses [Merkle trees](/docs/system-design-patterns/101-20-merkle-trees) to detect divergence between replicas. In an interview, pick the right tool: checksums for single-replica verification, Merkle trees for efficient cross-replica comparison.
 :::
+
+<Quiz
+  question="What would happen if ChunkServers only verified checksums when clients read data, without running background block scans on idle chunks?"
+  options={[
+    "The system would be equally reliable since corruption is always caught before data is served",
+    "Corruption in rarely-read chunks could go undetected until all replicas silently degrade, potentially losing data before re-replication can save it",
+    "The master would detect corruption through heartbeat messages",
+    "Clients would notice the corruption through higher latency"
+  ]}
+  correctIndex={1}
+  explanation="Some chunks may sit unread for weeks or months. Without background scanning, corruption in these dormant chunks would go undetected. If multiple replicas of the same chunk corrupt independently (bit rot affects different disks at different times), all copies could become unusable before anyone reads and catches the error. Background scanning ensures corruption is detected proactively, triggering re-replication from healthy copies while they still exist."
+/>

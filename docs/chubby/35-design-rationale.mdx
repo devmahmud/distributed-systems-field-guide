@@ -5,6 +5,12 @@ sidebar_position: 35
 
 Why build a centralized lock *service* instead of shipping a Paxos library that every application embeds? Why coarse-grained locks instead of fine-grained? Why advisory instead of mandatory? Each of these decisions reflects a deliberate trade-off -- and understanding them is more useful in interviews than memorizing the API.
 
+<ThinkFirst question="Google could have shipped a Paxos library for every team to embed into their applications instead of building a centralized lock service. What are the practical problems with the library approach?">
+
+Every team would need to understand Paxos, maintain their own set of replicas for quorum, and build notification systems for leadership changes. Existing applications would need significant restructuring to participate in a consensus protocol. A centralized service absorbs all this complexity -- teams call simple lock/unlock APIs and get leader election, service discovery, and configuration storage without understanding the underlying consensus mechanism.
+
+</ThinkFirst>
+
 ## Why a lock service instead of a consensus library?
 
 | Concern | Consensus library | Lock service (Chubby) |
@@ -94,3 +100,13 @@ Under [PACELC](/docs/system-design-patterns/98-17-pacelc-theorem), Chubby is **P
 :::tip[Interview angle]
 When classifying any system under CAP, state the trade-off precisely: "Chubby chooses CP because its primary use cases (leader election, distributed locking) require linearizable consistency -- serving stale data would be worse than being temporarily unavailable."
 :::
+
+<Quiz
+  question="Chubby uses advisory locks instead of mandatory locks. What would happen if a single misbehaving client ignores the advisory lock and accesses a shared resource without checking lock state?"
+  options={[
+    { text: "Chubby would detect the violation and block the client's access.", explanation: "Advisory locks are not enforced -- Chubby does not prevent access to resources, it only records who holds the lock. A misbehaving client that skips the lock check faces no Chubby-level enforcement." },
+    { text: "Nothing would happen because advisory locks are just informational.", explanation: "Advisory locks protect real shared resources. A client that ignores lock state and modifies a shared resource can cause data corruption, conflicting writes, or split-brain scenarios -- the lock was there for a reason." },
+    { text: "The misbehaving client could corrupt shared data because advisory locks rely on all participants cooperating -- there is no enforcement mechanism to prevent access by non-holders, which is a deliberate trade-off for simpler integration and easier debugging.", correct: true, explanation: "Advisory locks work only when all participants check lock state before accessing the resource. This cooperative model was chosen because mandatory locks would require modifying every service that manages lockable resources, and they prevent administrators from accessing locked files during debugging. The trade-off is that correctness depends on application discipline." },
+    { text: "Chubby would revoke the misbehaving client's session.", explanation: "Chubby has no mechanism to detect that a client is accessing a resource without holding the appropriate lock. Advisory locks are recorded in Chubby, but enforcement is the responsibility of application code." },
+  ]}
+/>

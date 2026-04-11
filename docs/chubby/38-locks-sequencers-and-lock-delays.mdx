@@ -5,6 +5,12 @@ sidebar_position: 38
 
 A distributed lock by itself is not enough. What happens when a lock holder crashes, the lock is reassigned, but the old holder's in-flight messages still arrive at downstream servers? This is the **stale leader** (or "zombie leader") problem, and Chubby solves it with two mechanisms: **sequencers** and **lock-delay**.
 
+<ThinkFirst question="A lock holder crashes, a new client acquires the lock, but the old holder's in-flight messages still arrive at downstream servers. How would you prevent these stale messages from being executed?">
+
+Attach a monotonically increasing token (sequencer) to every message from the lock holder. The sequencer includes the lock generation number, which increments each time the lock is acquired. Downstream servers validate the sequencer before executing commands and reject any with a stale generation number. This is the fencing token pattern -- it ensures that even if a zombie leader's messages arrive late, they are identified and discarded.
+
+</ThinkFirst>
+
 ## Lock modes
 
 Each Chubby node can act as a reader-writer lock in one of two modes:
@@ -69,3 +75,13 @@ Key details:
 :::warning
 Lock-delay is a **best-effort** safeguard. It handles common cases (message reordering, slow restarts) but cannot prevent all [split-brain](/docs/system-design-patterns/93-12-split-brain) scenarios. If your system can support sequencer validation, always prefer sequencers over lock-delay. In interview answers, present sequencers as the primary solution and lock-delay as the fallback for legacy integration.
 :::
+
+<Quiz
+  question="What would happen if Chubby used lock-delay (time-based protection) as its only defense against zombie leaders, without sequencers?"
+  options={[
+    { text: "The system would be equally safe because lock-delay prevents lock re-acquisition during the danger window.", explanation: "Lock-delay only delays re-acquisition -- it does not prevent already-in-flight messages from the old holder from arriving at downstream servers after the delay expires. A slow network could deliver old commands after a new leader has been operating for some time." },
+    { text: "Messages from the old lock holder that arrive after the lock-delay period expires would be incorrectly accepted, because downstream servers would have no way to distinguish commands from the old vs. new lock holder without a logical ordering mechanism.", correct: true, explanation: "Lock-delay is a timing-based safeguard that relies on the assumption that all in-flight messages from the old holder will arrive within the delay window. This assumption can fail: network delays, message queuing, or slow processing could cause old messages to arrive late. Sequencers provide logical ordering (generation numbers) that works regardless of timing, making them strictly stronger than lock-delay." },
+    { text: "Lock-delay would be sufficient because one minute is long enough for all messages to drain.", explanation: "No fixed timeout is guaranteed to be long enough. Network partitions can last seconds or hours. Message queues can buffer messages indefinitely. Timing-based safeguards are inherently best-effort -- they handle common cases but cannot provide hard guarantees." },
+    { text: "There would be no practical difference because zombie leader scenarios are extremely rare.", explanation: "Zombie leaders are not rare in large-scale production systems. GC pauses, network partitions, and process hangs can all create zombie leaders. At Google's scale, events that are individually rare happen frequently in aggregate." },
+  ]}
+/>

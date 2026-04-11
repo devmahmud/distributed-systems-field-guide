@@ -5,6 +5,12 @@ sidebar_position: 26
 
 A single consumer reading a topic with 100 partitions is a bottleneck. Consumer groups solve this by letting multiple consumers **share the work** of reading a topic -- while also enabling the pub-sub model where multiple independent groups each get all messages.
 
+<ThinkFirst question="A single consumer reading from a topic with 100 partitions can only process one partition at a time. How would you scale consumption without duplicating messages? What constraint should exist between partitions and consumers to maintain ordering guarantees?">
+
+You group multiple consumers into a consumer group where each partition is assigned to exactly one consumer, ensuring no message duplication. This constraint also preserves ordering within each partition, since only one consumer processes a given partition's messages sequentially.
+
+</ThinkFirst>
+
 ## What is a consumer group?
 
 A consumer group is a set of consumers that **cooperatively** consume a topic. Kafka ensures:
@@ -41,6 +47,12 @@ flowchart LR
 
 When a consumer joins or leaves the group, Kafka **rebalances** -- redistributes partitions among the remaining consumers. This is automatic.
 
+<ThinkFirst question="You need both work distribution (each message processed once) and broadcasting (every service gets every message). Traditional systems force you to choose one model. How could you use the concept of consumer groups to support both simultaneously?">
+
+Put consumers that should share work into the same group (queue behavior -- each message goes to one consumer), and put consumers that each need all messages into separate groups (pub-sub behavior -- every group gets every message). This lets Kafka support both models simultaneously through a single configuration choice: the group ID.
+
+</ThinkFirst>
+
 ## Queue vs. pub-sub: both at once
 
 This is Kafka's elegant unification of the two messaging models:
@@ -52,3 +64,15 @@ This is Kafka's elegant unification of the two messaging models:
 :::tip[Interview angle]
 Consumer groups are the answer to "How does Kafka support both queue and pub-sub semantics?" One group = queue (load balancing). Multiple groups = pub-sub (broadcast). The partition count determines max parallelism within a group -- you can't have more active consumers than partitions.
 :::
+
+<Quiz
+  question="A topic has 4 partitions and a consumer group has 6 consumers. What happens to the 2 extra consumers, and what happens if one of the active consumers crashes?"
+  options={[
+    "The 2 extra consumers each share a partition with another consumer, splitting the message load.",
+    "The 2 extra consumers sit idle as standbys. If an active consumer crashes, Kafka rebalances and one idle consumer takes over the orphaned partition.",
+    "Kafka rejects the 5th and 6th consumer from joining the group.",
+    "Kafka automatically creates 2 more partitions to accommodate the extra consumers."
+  ]}
+  correct={1}
+  explanation="Since each partition is assigned to exactly one consumer within a group, having more consumers than partitions means the extras sit idle. However, they are not wasted -- they serve as hot standbys. When an active consumer fails, Kafka triggers a rebalance and assigns the orphaned partition to one of the idle consumers, providing fast failover. This is why slightly over-provisioning consumers can improve fault tolerance."
+/>

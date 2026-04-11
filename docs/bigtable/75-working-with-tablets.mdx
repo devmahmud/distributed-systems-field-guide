@@ -9,6 +9,12 @@ Tablets move between servers constantly -- due to load balancing, server failure
 A B+ tree is an m-ary tree where each node has a variable (often large) number of children.
 :::
 
+<ThinkFirst question="Given that tablets move between servers constantly, how would you design a lookup mechanism so that clients can find the right tablet server for any row key without contacting the master on every request?">
+
+Use a multi-level metadata hierarchy (like a B+ tree) where metadata about tablet locations is itself stored in tablets. Cache aggressively at the client so most lookups avoid the metadata hierarchy entirely. The root of the hierarchy should be stored in a highly available service (like Chubby) that never moves. This gives bounded lookup cost (fixed tree depth) with amortized O(1) performance through caching.
+
+</ThinkFirst>
+
 ## Tablet location hierarchy
 
 BigTable stores Tablet locations in a special **METADATA table**. Each row in this table maps a Tablet to its serving Tablet server:
@@ -119,3 +125,13 @@ The master maintains a **global view** of the cluster:
 - The full list of Tablets the cluster must serve
 
 Using this information, the master periodically rebalances Tablets across servers. This is conceptually similar to how [GFS](/docs/gfs/google-file-system-introduction) rebalances chunks across ChunkServers -- a centralized coordinator with a global view makes better placement decisions than decentralized approaches.
+
+<Quiz
+  question="What would happen if BigTable used a flat metadata table (one level) instead of its three-level hierarchy for tablet location lookups?"
+  options={[
+    { text: "Lookups would be faster because clients skip two levels of indirection.", explanation: "A flat metadata table holding entries for every data tablet in a large cluster could itself grow to millions of rows. It would need to be stored on a single server (creating a bottleneck) or split -- at which point you need metadata about the metadata, recreating the hierarchy." },
+    { text: "The metadata table would become a single massive tablet that either cannot be split (creating a bottleneck and single point of failure) or must be split -- which recursively requires another level of metadata to locate the split pieces.", correct: true, explanation: "The three-level hierarchy exists because metadata itself needs to be partitioned. The Meta-0 tablet (which never splits) is small enough to store in Chubby. Meta-1 tablets can split across servers. This recursive structure ensures that lookup cost is bounded (always 3 hops) regardless of how large the cluster grows." },
+    { text: "There would be no difference because clients cache tablet locations anyway.", explanation: "Caching helps with the common case, but cache misses still happen (after tablet moves, server failures, or cold starts). The hierarchy determines the worst-case lookup cost, which must be bounded for predictable performance." },
+    { text: "The system would be simpler and more reliable with fewer moving parts.", explanation: "Simplicity at the metadata level would create complexity at the operational level -- a single metadata bottleneck would limit cluster scalability. The three-level design trades API simplicity for operational scalability." },
+  ]}
+/>

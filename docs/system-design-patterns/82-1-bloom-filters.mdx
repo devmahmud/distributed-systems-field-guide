@@ -7,6 +7,12 @@ Imagine you have terabytes of data spread across thousands of files on disk. A r
 
 What if you could answer "definitely not here" or "probably here" using only a tiny amount of memory, in constant time?
 
+<ThinkFirst question="You have terabytes of data across thousands of files. For each read request, you need to determine which files might contain the target key. How would you avoid checking every file, using only a small amount of memory per file?">
+
+Use a compact probabilistic data structure for each file that can answer "definitely not here" with certainty and "possibly here" with a small error rate. By checking this structure before touching disk, you skip most files entirely. The trade-off is accepting a small false-positive rate in exchange for massive I/O savings -- the structure says "maybe" occasionally when the answer is "no," but it never says "no" when the answer is "yes."
+
+</ThinkFirst>
+
 ## Definition
 
 A **Bloom filter** is a space-efficient probabilistic data structure that tests whether an element is a member of a set. It can tell you with certainty that an element is **not** in the set. But if it says an element *is* in the set, there's a small chance it's wrong (a **false positive**).
@@ -77,3 +83,13 @@ Content delivery networks use Bloom filters to track which objects are cached. A
 :::tip[Interview angle]
 If an interviewer asks you to design a system where reads are slow because of scanning many files or partitions, Bloom filters should be one of the first tools you reach for. The canonical answer: "Before touching disk, check a Bloom filter in memory. If it says the data isn't there, skip the file."
 :::
+
+<Quiz
+  question="You are using Bloom filters on SSTables in an LSM-based storage system. What would happen if you made the Bloom filter bit array too small to save memory?"
+  options={[
+    { text: "Read latency would decrease because smaller filters are faster to check.", explanation: "Bloom filter lookups are O(k) regardless of the bit array size -- the number of hash functions determines lookup time, not the array size. A smaller array does not speed up lookups." },
+    { text: "The false-positive rate would increase dramatically, causing the system to unnecessarily read many SSTables from disk for keys that don't exist in them -- negating the performance benefit of having Bloom filters at all.", correct: true, explanation: "As the bit array fills up (more bits set to 1), random keys increasingly match by coincidence. A too-small filter approaches 100% false positives, meaning every read checks every SSTable -- the same performance as having no Bloom filter. The memory savings are tiny compared to the disk I/O cost of false positives." },
+    { text: "Write performance would degrade because updating the filter takes longer.", explanation: "Bloom filter insertions are always O(k) and extremely fast -- just set k bit positions to 1. The size of the bit array does not affect insertion time. Write performance is not impacted by filter size." },
+    { text: "The filter would start producing false negatives, missing keys that actually exist.", explanation: "Bloom filters never produce false negatives by construction. If a key was added, all k hash positions are set to 1, and they stay set forever (Bloom filters don't support deletion). The only error mode is false positives." },
+  ]}
+/>

@@ -5,6 +5,12 @@ sidebar_position: 79
 
 What properties make BigTable suitable for Google-scale workloads, and how does it compare to other distributed databases? Understanding these characteristics helps you decide when BigTable (or an HBase/Cassandra alternative) is the right tool -- and when it isn't.
 
+<ThinkFirst question="BigTable uses centralized coordination (single master) while Dynamo uses decentralized coordination (peer-to-peer). Under what circumstances would you choose one approach over the other?">
+
+Choose centralized coordination (BigTable-style) when you need strong consistency and efficient range scans -- the single master simplifies ordering and global decisions. Choose decentralized coordination (Dynamo-style) when you need maximum write availability during network partitions and can tolerate eventual consistency. The choice comes down to whether your application prioritizes correctness (CP) or availability (AP) during failures.
+
+</ThinkFirst>
+
 ## BigTable performance characteristics
 
 | Characteristic | Detail |
@@ -53,3 +59,13 @@ BigTable's design influenced an entire generation of NoSQL databases:
 :::tip[Interview angle]
 Cassandra's lineage is the ultimate interview talking point for distributed systems. It proves that data models and architectures are **independent design dimensions**. You can take BigTable's wide-column model and run it on a Dynamo-style ring -- or take Dynamo's key-value model and run it on a master-based architecture. Understanding this decomposition shows deep architectural thinking.
 :::
+
+<Quiz
+  question="You are designing a new distributed database that needs both efficient range scans (like BigTable) and high write availability during network partitions (like Dynamo). What architectural trade-off would you face?"
+  options={[
+    { text: "No trade-off is needed -- you can combine range-based partitioning with sloppy quorum to get both.", explanation: "Range-based partitioning enables range scans but creates hotspots. Sloppy quorum enables write availability but breaks strong consistency. Combining them means you get eventual consistency with range scan support -- which is exactly what Cassandra does -- but you sacrifice the strong consistency guarantee that BigTable provides." },
+    { text: "You would need to sacrifice either strong consistency (accepting eventual consistency like Cassandra does) or write availability during partitions (accepting unavailability like BigTable does) -- you cannot guarantee both simultaneously per the CAP theorem.", correct: true, explanation: "This is the fundamental CAP theorem trade-off. Cassandra chose this exact path: BigTable's data model (SSTables, MemTables, column families) on Dynamo's infrastructure (consistent hashing, gossip, decentralized). The result is range scans with high availability, but only eventual consistency. You cannot escape this trade-off in a distributed system." },
+    { text: "You should use a single-node database to avoid the trade-off entirely.", explanation: "A single-node database avoids the CAP trade-off but cannot handle petabyte-scale data or provide fault tolerance. The question assumes a distributed system is necessary." },
+    { text: "Use BigTable for reads and Dynamo for writes to get the best of both.", explanation: "Running two different distributed databases in parallel creates extreme operational complexity, data synchronization challenges, and does not actually resolve the consistency trade-off -- you still need to decide what happens when the two systems disagree." },
+  ]}
+/>

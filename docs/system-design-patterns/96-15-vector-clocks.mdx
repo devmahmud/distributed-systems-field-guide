@@ -7,6 +7,12 @@ Two clients write to the same key at the same time, on different nodes. Both wri
 
 This is one of the hardest problems in distributed systems, and wall clocks can't solve it.
 
+<ThinkFirst question="Two clients write different values to the same key on different nodes simultaneously. Both writes succeed. You cannot use wall-clock timestamps because of clock skew. How would you determine whether one write happened before the other, or whether they are genuinely concurrent conflicts?">
+
+Track a vector of logical counters, one per node that has written to the data. Each write increments the writing node's counter. By comparing vectors, you can determine if one is a strict descendant of the other (all counters >= the other's) or if they diverged (some counters higher in each). Descendants can safely replace ancestors; diverged versions represent genuine conflicts that need explicit resolution.
+
+</ThinkFirst>
+
 ## Background
 
 On a single machine, ordering events is trivial: use the system clock. Write at `t=1`, then write at `t=2` -- the second write is clearly newer.
@@ -82,3 +88,13 @@ For detailed mechanics, see [Vector Clocks and Conflicting Data](/docs/dynamo/ve
 :::tip[Interview angle]
 Vector clocks answer the interview question: "How do you handle concurrent writes in an eventually consistent system?" The key insight: vector clocks don't *resolve* conflicts -- they *detect* them. Resolution is a separate problem (client-side merging, LWW, CRDTs). Always distinguish detection from resolution in your answer.
 :::
+
+<Quiz
+  question="Cassandra uses last-write-wins (LWW) with wall-clock timestamps instead of vector clocks. Two clients write to the same key at nearly the same time. Client A's clock is 5ms ahead of Client B's. What happens?"
+  options={[
+    { text: "Both writes are preserved and returned to the client for reconciliation.", explanation: "LWW does not preserve both writes. It picks the one with the higher timestamp and silently discards the other. This is the fundamental difference from vector clocks -- LWW resolves conflicts automatically but can lose data." },
+    { text: "Client A's write always wins regardless of which write was 'logically' last, because LWW uses wall-clock timestamps that are subject to clock skew -- Client B's write is silently discarded even though it may have been the more recent logical update.", correct: true, explanation: "This is the core danger of LWW: clock skew determines which data survives, not causal ordering. A client with a faster clock always wins, even if a slower-clock client wrote more recently in wall-clock time. Cassandra chose this trade-off for simplicity and performance -- vector clocks add overhead and require client-side conflict resolution, which Cassandra's designers wanted to avoid." },
+    { text: "Cassandra detects the clock skew and adjusts timestamps automatically.", explanation: "Cassandra does not adjust timestamps. It trusts the timestamps provided by clients or coordinator nodes. NTP helps reduce clock skew, but it cannot eliminate it. Any remaining skew directly affects which write LWW selects as the winner." },
+    { text: "The write order doesn't matter because both writes are eventually consistent.", explanation: "Even in an eventually consistent system, one write must be chosen as the winner for a given key. LWW's choice is based on timestamps, which means clock skew directly determines which data is preserved and which is lost -- a real correctness concern." },
+  ]}
+/>

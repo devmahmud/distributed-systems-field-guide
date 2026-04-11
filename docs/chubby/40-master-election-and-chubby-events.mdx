@@ -5,6 +5,12 @@ sidebar_position: 40
 
 When a Chubby master dies, the cell must elect a new one and reconstruct state -- without losing client sessions or violating lock guarantees. The sequence of steps a new master follows is one of the most operationally critical paths in Chubby.
 
+<ThinkFirst question="A new Chubby master has just been elected after the old master died. The new master has no in-memory state (sessions, locks, handles). How should it reconstruct state, and in what order should it allow operations to resume?">
+
+The new master should first pick a new epoch number to fence the old master, then rebuild session and lock state from the database before allowing any client operations. It should start by allowing only KeepAlives (to keep sessions alive during reconstruction), then emit a failover event so clients flush stale caches, wait for all clients to acknowledge, and only then allow full operations. This staged approach ensures no client operates on stale assumptions.
+
+</ThinkFirst>
+
 ## New master initialization sequence
 
 A newly elected master proceeds through these steps in order:
@@ -51,3 +57,13 @@ Chubby provides a simple event mechanism. Clients subscribe to events when creat
 :::warning
 Events can be **lost during failover**. The failover event (step 5 above) warns clients of this explicitly. Applications must treat the failover event as a signal to re-validate all assumptions -- re-read files, re-check lock ownership, and re-register for events. Treating the failover event as purely informational is a common mistake.
 :::
+
+<Quiz
+  question="What would happen if the new Chubby master skipped step 6 (waiting for all sessions to acknowledge the failover event) and immediately allowed all operations?"
+  options={[
+    { text: "Operations would resume faster with no downside since the epoch number already prevents stale requests.", explanation: "The epoch number prevents the old master's requests from being accepted, but clients may still have stale cached data. If a client reads from its cache without having flushed it (because it never received or acknowledged the failover event), it could act on outdated lock or file state." },
+    { text: "Clients with stale caches could make decisions based on outdated lock state or file contents, because they haven't been notified to flush their caches -- leading to split-brain scenarios or data corruption despite the epoch number being correct.", correct: true, explanation: "The failover event forces clients to flush their caches and re-validate assumptions. Without waiting for acknowledgments, the master cannot guarantee that all clients have discarded stale data. A client that missed the failover event might still believe it holds a lock (from its cache) when the lock has actually been reassigned to another client during the failover." },
+    { text: "There would be no impact because clients automatically detect master changes through KeepAlives.", explanation: "KeepAlives maintain sessions but do not force cache flushes. The failover event is a separate mechanism specifically designed to ensure clients discard stale cached data. KeepAlives alone cannot guarantee cache consistency after failover." },
+    { text: "Only clients with open handles would be affected.", explanation: "All clients with any cached data -- file contents, metadata, lock state, or handle information -- could be affected. The failover event is sent to every active session, not just those with open handles." },
+  ]}
+/>

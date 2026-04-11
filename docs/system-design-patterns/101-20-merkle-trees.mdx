@@ -5,6 +5,12 @@ sidebar_position: 101
 
 Two replicas hold copies of the same data range. They've drifted apart -- some records differ. You need to find *exactly which records* are different so you can sync only those. But the data range contains millions of records. You can't compare them one by one (too much network traffic) or compare a single hash of the entire range (tells you *something* differs, but not *what*).
 
+<ThinkFirst question="Two replicas hold millions of records for the same data range. A handful of records differ. How would you find exactly which records are different without transferring all the data for comparison?">
+
+Build a hash tree (Merkle tree) over the data on each replica. Compare root hashes -- if they match, everything is identical. If they differ, recurse into the children to narrow down which subtrees contain differences. This binary-search over data integrity finds the exact differing records by exchanging only O(log N) hashes instead of comparing all N records.
+
+</ThinkFirst>
+
 ## Background
 
 [Read repair](/docs/system-design-patterns/100-19-read-repair) fixes stale data lazily during reads. [Hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff) handles short-term failures. But what about data that's rarely read (so read repair doesn't trigger) or divergence that accumulated over a long outage (beyond the hint window)?
@@ -93,3 +99,13 @@ Outside of distributed databases, Merkle trees are used in Git (to efficiently d
 :::tip[Interview angle]
 Merkle trees are the answer to "How do you efficiently sync replicas that have drifted apart?" The key phrase: "Build a hash tree over the data, compare root hashes, and recurse into subtrees that differ -- this finds exactly which records need syncing with O(log N) comparisons instead of comparing all N records." Always present it as the third layer alongside hinted handoff and read repair.
 :::
+
+<Quiz
+  question="In a Dynamo-style system, a new node joins the cluster and takes over some key ranges from existing nodes. What happens to the Merkle trees for those key ranges?"
+  options={[
+    { text: "The existing Merkle trees are transferred to the new node along with the data.", explanation: "Merkle trees are built over specific key ranges. When a node joins, key range boundaries change -- existing ranges are split or redistributed. The old Merkle trees no longer correspond to the new range boundaries and cannot be reused." },
+    { text: "All affected Merkle trees must be completely rebuilt from scratch, because key range changes invalidate the existing tree structure -- this is the main operational cost of Merkle trees and why frequent topology changes are expensive.", correct: true, explanation: "Merkle trees are tightly coupled to key range boundaries. When ranges change (due to node joins, leaves, or rebalancing), every affected tree must be rebuilt by re-reading and re-hashing all data in the new range. This is CPU and I/O intensive. It's why Merkle tree-based repair runs periodically (not in real-time) and why frequent cluster topology changes are costly. Systems like Cassandra mitigate this by using vnodes, but the rebuild cost remains a fundamental trade-off." },
+    { text: "Only the leaf nodes of the Merkle tree need to be updated.", explanation: "When key range boundaries change, the set of records in each range changes. This isn't a simple leaf update -- it requires building entirely new trees over the new record sets. Internal nodes depend on their children, so the entire tree must be reconstructed." },
+    { text: "The Merkle tree comparison protocol handles range changes automatically.", explanation: "The comparison protocol assumes both replicas have Merkle trees over the same key range. If ranges have changed, the trees are incompatible and cannot be meaningfully compared until they are rebuilt over the new ranges." },
+  ]}
+/>

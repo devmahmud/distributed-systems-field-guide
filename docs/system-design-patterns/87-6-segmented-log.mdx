@@ -5,6 +5,12 @@ sidebar_position: 87
 
 Your [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) has been running for months. It's now a single, multi-gigabyte file. Startup takes forever because the system replays the entire log. Purging old entries requires rewriting the whole file. Searching for a specific entry means scanning from the beginning.
 
+<ThinkFirst question="Your WAL has been running for months and is now a single multi-gigabyte file. What operational problems does this create, and how would you solve them?">
+
+A monolithic log causes slow startup (replaying the entire log), difficult cleanup (cannot delete entries from the middle), and risky maintenance (truncating a huge file can corrupt it). The solution is to split the log into fixed-size segments: new writes go to the active segment, and when it reaches a threshold, it is sealed and a new one starts. Old segments can be independently deleted, archived, or compacted.
+
+</ThinkFirst>
+
 ## Background
 
 A WAL is essential for durability, but a single, ever-growing log file creates practical problems:
@@ -45,3 +51,13 @@ Instead of one monolithic log file, **split the log into smaller, fixed-size seg
 :::tip[Interview angle]
 Segmented log is the natural follow-up whenever you mention write-ahead logs in an interview. The interviewer may ask "What happens when the log gets too large?" The answer: split it into segments, use checkpoints so you only replay recent segments, and independently clean up old ones. This shows you think about operational concerns, not just correctness.
 :::
+
+<Quiz
+  question="In Kafka, each partition's log is split into segments with a time-based retention policy (e.g., 7 days). What would happen if Kafka used a single unsegmented log file per partition instead?"
+  options={[
+    { text: "Retention enforcement would require rewriting the entire log file to remove expired messages, which is an expensive I/O operation that blocks writes and grows linearly with log size -- compared to simply deleting entire segment files.", correct: true, explanation: "Segmentation makes retention trivial: if all messages in a segment are older than the retention window, delete the entire file. Without segmentation, purging old messages requires either rewriting the file (copying non-expired messages to a new file) or maintaining a complex free-space map within the file. Both are far more expensive than file deletion." },
+    { text: "There would be no difference because Kafka compresses old messages.", explanation: "Compression reduces the size of messages but does not solve the retention problem. Compressed messages still need to be deleted when they expire, and deleting from the middle of a single file is the same problem regardless of compression." },
+    { text: "Read performance would improve because there's only one file to search.", explanation: "A single large file would require binary search or scanning to find messages by offset, which is slower than the segment-based approach where each segment covers a known offset range. Segments enable efficient offset-to-file mapping." },
+    { text: "Kafka's replication would handle the cleanup automatically.", explanation: "Replication copies data across brokers for durability -- it has no role in log cleanup or retention. Each broker independently manages its own log files." },
+  ]}
+/>

@@ -5,6 +5,12 @@ sidebar_position: 70
 
 What operations does BigTable expose to clients? The API is deliberately narrow -- no SQL, no joins, no multi-row transactions. This simplicity is a design choice that enables BigTable to scale to thousands of machines.
 
+<ThinkFirst question="If you were designing an API for a database that must scale to thousands of machines, what operations would you deliberately exclude -- and why?">
+
+You would exclude multi-row transactions, joins, and SQL-style queries. Each of these requires coordination across multiple partitions (tablets), which becomes prohibitively expensive at scale. By limiting atomicity to single rows, you eliminate the need for distributed transaction protocols and let each tablet server operate independently for data operations.
+
+</ThinkFirst>
+
 BigTable provides two categories of operations: **metadata** and **data**.
 
 ## Metadata operations
@@ -51,3 +57,13 @@ BigTable does **not** support multi-row transactions. If your design requires at
 :::tip[Interview angle]
 The "no multi-row transactions" constraint is a favorite interview topic. It forces you to think about **row key design** -- if data that must be updated atomically lives in different rows, your schema is wrong. This is why BigTable applications embed related data in a single row with multiple column families rather than normalizing across rows like a relational database.
 :::
+
+<Quiz
+  question="You are designing a social media application on BigTable where a user's profile and their latest posts must always be updated atomically. What would happen if you stored the profile in one row and each post in a separate row?"
+  options={[
+    { text: "BigTable would handle cross-row consistency automatically through its master server.", explanation: "The master server handles metadata and tablet assignment, not data consistency. BigTable explicitly does not support multi-row transactions." },
+    { text: "Updates would be efficient because each row is on a separate tablet server.", explanation: "While the data might be distributed efficiently, the lack of atomic cross-row updates means a profile update could succeed while a post update fails, leaving the system in an inconsistent state." },
+    { text: "You would risk inconsistent state -- the profile could update while the post write fails -- because BigTable only guarantees single-row atomicity. The correct design is to store both in the same row using separate column families.", correct: true, explanation: "This is the fundamental schema design principle in BigTable: co-locate data that must be updated atomically within a single row. Column families let you organize this data logically while keeping it in the same atomic unit." },
+    { text: "You could use MapReduce to ensure consistency across rows.", explanation: "MapReduce is a batch processing framework for analytics, not a mechanism for transactional consistency. It runs asynchronously and cannot provide real-time atomic guarantees." },
+  ]}
+/>

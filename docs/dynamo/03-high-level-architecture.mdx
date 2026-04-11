@@ -10,6 +10,12 @@ At a high level, Dynamo is a **Distributed Hash Table (DHT)** that is replicated
 - **Fault tolerance** -- The ability to continue operating when components fail. Dynamo achieves this through redundancy: every piece of data exists on multiple nodes.
 :::
 
+<ThinkFirst question="Dynamo needs to be 'always writeable' — even when nodes fail or network partitions occur. What are the key problems a distributed key-value store must solve to achieve this?">
+
+To be always writeable, the system must solve several problems simultaneously: how to distribute data across nodes (partitioning), how to keep copies on multiple nodes (replication), how to handle writes when designated replicas are down (temporary failure handling), how to detect and resolve conflicts when concurrent writes happen (conflict resolution), how to detect failed nodes without a central monitor (failure detection), and how to repair data that diverged during extended outages (anti-entropy). Dynamo addresses each of these with a specific technique, and the techniques must compose together into a coherent system.
+
+</ThinkFirst>
+
 ## Dynamo's architecture in one picture
 
 Dynamo combines six techniques into a single coherent system. Here's how they fit together:
@@ -41,7 +47,23 @@ The flow for a typical write:
 8. If a node was down for a long time, **Merkle trees** detect and repair divergence in the background
 9. If concurrent writes created conflicts, **vector clocks** detect them during the next read
 
+<ThinkFirst question="In Dynamo's write flow, what happens if one of the designated replica nodes is down when a write arrives?">
+
+Dynamo uses a sloppy quorum combined with hinted handoff. Instead of failing the write, the coordinator sends it to the next healthy node on the ring. That node stores the data along with a "hint" indicating which node should actually own it. When the downed node recovers (detected via gossip), the hinted data is forwarded to it. This ensures the system always accepts writes, trading consistency for availability.
+
+</ThinkFirst>
+
 Each of the following chapters dives deep into one of these components. But keep this big picture in mind -- Dynamo's power comes from how these pieces fit together, not from any single technique.
+
+<Quiz
+  question="A Dynamo node goes down for 2 hours and then recovers. Which mechanisms will help bring its data back up to date?"
+  options={[
+    { text: "Only Merkle trees — they handle all anti-entropy in Dynamo", explanation: "Merkle trees handle background anti-entropy, but hinted handoff is the first line of defense for temporary failures, delivering writes that were stored on behalf of the downed node. Read repair also helps for accessed keys." },
+    { text: "Only hinted handoff — hints stored on other nodes are delivered on recovery", explanation: "Hinted handoff handles writes that arrived while the node was down, but some hints may have expired during 2 hours. Read repair and Merkle trees cover any gaps that hinted handoff misses." },
+    { text: "Hinted handoff delivers stored writes, read repair fixes stale data on access, and Merkle trees catch any remaining divergence in the background", correct: true, explanation: "Dynamo uses three layers of anti-entropy that work together. Hinted handoff is immediate on recovery, read repair triggers on the next read of stale data, and Merkle trees periodically sweep for all remaining differences. This layered approach ensures replicas converge even after extended outages." },
+    { text: "Vector clocks automatically synchronize the data once the node rejoins", explanation: "Vector clocks detect conflicts between concurrent versions — they don't synchronize data. The actual data transfer happens through hinted handoff, read repair, and Merkle tree-based anti-entropy." },
+  ]}
+/>
 
 :::tip[Interview angle]
 If asked to describe Dynamo's architecture, walk through this table. It shows you understand not just the individual techniques but *why* each was chosen and how they compose into a system that's always available for writes.

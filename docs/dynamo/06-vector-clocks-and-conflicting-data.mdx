@@ -5,6 +5,12 @@ sidebar_position: 6
 
 As we saw in the [previous chapter](/docs/dynamo/replication), sloppy quorum allows concurrent writes to the same key on non-overlapping sets of nodes. This means multiple conflicting versions can coexist. How does Dynamo detect and resolve these conflicts?
 
+<ThinkFirst question="In a distributed system, two different nodes accept writes to the same key at the same time during a network partition. How can we determine which write happened 'first' — or whether that question even makes sense?">
+
+You cannot reliably determine ordering using wall-clock timestamps because different machines have different clocks that drift apart (clock skew). Even with NTP synchronization, the uncertainty window is large enough that you cannot distinguish true ordering from clock error. The deeper insight is that during a network partition, concurrent writes may have no causal relationship at all -- neither happened "first." What you need instead is a mechanism to detect whether two writes are causally related (one depends on the other) or truly concurrent (independent), so the system can handle each case appropriately.
+
+</ThinkFirst>
+
 ## Why wall clocks don't work
 
 On a single machine, timestamps are enough to order events: write at `t=1`, then write at `t=2` -- clearly, the second is newer.
@@ -70,6 +76,12 @@ Most of the time, new versions cleanly supersede old ones (e.g., `[A:2]` is an o
 For Amazon's shopping cart, the reconciliation strategy is a **union**: merge all items from all conflicting versions. This means an `add` is never lost -- if you added an item on one version and your friend added another item on a different version, both items appear in the merged cart. The downside: deleted items can "resurface" if a conflict merges an older version that still had the deleted item.
 :::
 
+<ThinkFirst question="Vector clocks grow by adding an entry for each node that writes to a key. In a large cluster with hundreds of nodes, what problem does this create, and what is the trade-off of any solution?">
+
+As more nodes write to a key, the vector clock accumulates entries -- one per node. In a large cluster, this metadata can become significant in size, adding overhead to every read and write. The obvious solution is truncation: remove the oldest entries when the clock exceeds a size threshold. But truncation is lossy -- if a truncated entry is later needed to determine causal ordering between versions, the system can no longer distinguish a causal relationship from a conflict, potentially leading to unnecessary conflict resolution or silent data loss.
+
+</ThinkFirst>
+
 ## Vector clock truncation: a known weakness
 
 Vector clocks grow over time -- one entry per node that has ever written to the key. In a large cluster with many nodes, this can become expensive. Dynamo truncates vector clocks (removing the oldest entries) when they exceed a size threshold.
@@ -89,6 +101,16 @@ This gives you **strong eventual consistency**: any two nodes that have received
 ### Last-Write-Wins (LWW)
 
 The simplest approach: use wall-clock timestamps and keep whichever version has the later timestamp. This is what [Cassandra](/docs/cassandra/cassandra-introduction) chose instead of vector clocks. The advantage: no client-side conflict resolution. The disadvantage: **concurrent writes silently lose data** -- equivalent to flipping a coin on which write to discard.
+
+<Quiz
+  question="Two versions of a shopping cart exist after a network partition heals: version A with items \{X, Y\} and vector clock [A:2], and version B with items \{X, Z\} and vector clock [A:1, B:1]. What does Dynamo do?"
+  options={[
+    { text: "Keeps version A because it has a higher counter for node A", explanation: "Vector clock comparison is not about individual counters. You must check whether ALL counters in one version dominate ALL counters in the other. Version A has A:2 > A:1 but lacks B:1, so neither dominates — they are concurrent." },
+    { text: "Returns the version with the most recent wall-clock timestamp", explanation: "Dynamo uses vector clocks specifically because wall-clock timestamps are unreliable in distributed systems. It does not use timestamps for conflict resolution — that is the Last-Write-Wins approach used by Cassandra, not Dynamo." },
+    { text: "Returns both versions to the client for reconciliation, which merges them into \{X, Y, Z\}", correct: true, explanation: "Neither vector clock dominates the other ([A:2] vs [A:1, B:1]), so the versions are concurrent. Dynamo returns both to the client. For a shopping cart, the reconciliation strategy is a union of items, producing \{X, Y, Z\}. This ensures no added item is ever lost, though it means deleted items can sometimes reappear." },
+    { text: "Discards both versions and asks the client to retry the write", explanation: "Dynamo never discards data due to conflicts. Its entire conflict resolution strategy is based on preserving all concurrent versions and letting the client (which has semantic knowledge of the data) decide how to merge them." },
+  ]}
+/>
 
 :::tip[Interview angle]
 When discussing conflict resolution, present the spectrum:

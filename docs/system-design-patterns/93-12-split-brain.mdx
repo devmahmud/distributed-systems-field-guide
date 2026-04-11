@@ -7,6 +7,12 @@ Your distributed database has a leader that coordinates all writes. The leader g
 
 You now have **two leaders**. Both think they're in charge. Both are issuing conflicting commands. This is split-brain, and it can corrupt your data.
 
+<ThinkFirst question="The leader of your distributed database goes silent -- maybe crashed, maybe just a GC pause. The cluster elects a new leader. 30 seconds later, the old leader wakes up and starts accepting writes again. What damage can this cause, and how would you prevent it?">
+
+Two leaders accepting writes simultaneously will create conflicting data. The solution is generation numbers (epoch numbers): each new leader gets a strictly increasing number included in every request. All nodes track the highest generation they have seen and reject requests from any leader with a lower generation. When the zombie leader's requests carry generation 1 but everyone has seen generation 2, those requests are automatically rejected.
+
+</ThinkFirst>
+
 ## Background
 
 In any leader-based system ([GFS](/docs/gfs/google-file-system-introduction), [HDFS](/docs/hdfs/hadoop-distributed-file-system-introduction), [Kafka](/docs/kafka/kafka-introduction), [Chubby](/docs/chubby/chubby-introduction)), the leader is a critical coordination point. When the leader appears to fail, the system must elect a new one quickly to maintain availability.
@@ -52,3 +58,13 @@ Cassandra stores a generation number that increments on every node restart. This
 :::tip[Interview angle]
 Split-brain comes up whenever you design a system with leader election. The interviewer wants to hear: (1) you recognize the zombie leader risk, (2) you use generation numbers / epoch numbers to tag leadership, and (3) you combine this with [fencing](/docs/system-design-patterns/94-13-fencing) to prevent the old leader from doing damage while it figures out it's been replaced.
 :::
+
+<Quiz
+  question="A system uses generation numbers to prevent split-brain. The old leader (generation 1) wakes up from a GC pause and sends a write to shared storage. The storage system does NOT check generation numbers. What happens?"
+  options={[
+    { text: "The write is rejected because the old leader's session has expired.", explanation: "Session expiry prevents the leader from communicating with the coordination service, but shared storage (like a distributed file system) may not have session-based access control. The old leader may still have valid credentials to write to storage." },
+    { text: "The write succeeds and corrupts data, because generation numbers only protect against stale commands to follower nodes -- if the shared storage doesn't validate generations, both the old and new leaders can write concurrently, creating conflicting state.", correct: true, explanation: "Generation numbers work only when every component in the system validates them. Shared storage that accepts writes without checking the writer's generation is a gap in the defense. This is exactly why fencing exists as a complementary mechanism: fence the old leader's access to shared storage (revoke credentials, block network) so it physically cannot write, regardless of generation numbers." },
+    { text: "The new leader's writes would automatically overwrite the old leader's writes.", explanation: "Without generation number validation at the storage layer, writes from both leaders may interleave unpredictably. There is no automatic overwrite mechanism -- the storage system does not know which leader is legitimate." },
+    { text: "This scenario is impossible because the old leader would check its own generation number.", explanation: "A GC-paused leader has no way to know it's been replaced until it communicates with the coordination service. During the GC pause, its in-memory state (including its generation number) is frozen. When it wakes up, it still believes it's the valid leader." },
+  ]}
+/>

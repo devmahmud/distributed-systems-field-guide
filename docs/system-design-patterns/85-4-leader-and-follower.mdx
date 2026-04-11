@@ -7,6 +7,12 @@ In a peer-to-peer system, every node is equal -- and every node must coordinate 
 
 The leader-follower pattern offers a simpler alternative: **elect one node to coordinate, and have everyone else follow its lead**.
 
+<ThinkFirst question="In a peer-to-peer system, every node is equal. What specific problem does this create for write ordering, and how does electing a leader solve it?">
+
+Without a leader, two concurrent writes to the same key arrive at different nodes, and there is no authority to decide which came first. Each node may apply the writes in a different order, leading to divergent state. A leader solves this by channeling all writes through a single node that assigns a definitive order, then replicates that ordered sequence to followers. The trade-off is that the leader becomes a potential bottleneck.
+
+</ThinkFirst>
+
 ## Background
 
 Systems like [Dynamo](/docs/dynamo/dynamo-introduction) and [Cassandra](/docs/cassandra/cassandra-introduction) prove that peer-to-peer, leaderless architectures work well for eventually consistent systems. But for systems that need **strong consistency** -- where every read must see the latest write -- a leader simplifies things enormously.
@@ -73,3 +79,13 @@ Chubby elects a leader (master) using Paxos at startup. The master handles all r
 :::tip[Interview angle]
 When designing a system in an interview, explicitly state whether you're using leader-follower or peer-to-peer, and explain why. If the interviewer asks "What happens when the leader fails?", walk through: detection (heartbeat timeout), election (Paxos/Raft/ZooKeeper), prevention of split-brain (generation numbers), and fencing of the old leader.
 :::
+
+<Quiz
+  question="In a leader-follower system with asynchronous replication, the leader crashes immediately after acknowledging a write but before replicating it to any follower. A follower is promoted to leader. What happens to that write?"
+  options={[
+    { text: "The write is preserved because it was written to the leader's WAL before acknowledgment.", explanation: "The leader's WAL is on the crashed machine. If the machine is permanently lost, so is the WAL. Even if the machine recovers, the new leader has already taken over and may have accepted conflicting writes. Asynchronous replication means followers are not guaranteed to have the latest entries." },
+    { text: "The write is lost -- the client received an acknowledgment, but no follower has the data. This is the fundamental trade-off of asynchronous replication: lower latency at the cost of potential data loss during leader failure.", correct: true, explanation: "Synchronous replication (waiting for at least one follower to confirm) would prevent this at the cost of higher write latency. This is the exact trade-off systems like Kafka address with ISR (In-Sync Replicas): a write is only considered committed after all ISR members confirm, trading latency for durability." },
+    { text: "The follower would automatically recover the write from the old leader's disk.", explanation: "The new leader may not be able to access the old leader's disk, and even if it could, it cannot determine which log entries should be applied without risking conflicts with its own new writes." },
+    { text: "The system would detect the inconsistency through read repair.", explanation: "Read repair is a mechanism for eventually consistent systems (like Dynamo/Cassandra). In a leader-follower system, there is no mechanism to recover a write that only existed on a crashed leader -- the data is simply gone." },
+  ]}
+/>

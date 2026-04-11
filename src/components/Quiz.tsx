@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 
-interface QuizOption {
+interface QuizOptionObject {
   text: string;
   correct?: boolean;
   explanation?: string;
@@ -8,24 +8,40 @@ interface QuizOption {
 
 interface QuizProps {
   question: string;
-  options: QuizOption[];
-  children?: ReactNode;
+  options: (string | QuizOptionObject)[];
+  correct?: number;
+  explanation?: string;
 }
 
-export default function Quiz({ question, options }: QuizProps) {
+export default function Quiz({ question, options: rawOptions, correct, explanation }: QuizProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
 
+  // Normalize options to always be QuizOptionObject[]
+  const options: QuizOptionObject[] = useMemo(() => {
+    return rawOptions.map((opt, i) => {
+      if (typeof opt === 'string') {
+        return {
+          text: opt,
+          correct: correct === i,
+          explanation: correct === i ? explanation : undefined,
+        };
+      }
+      return opt;
+    });
+  }, [rawOptions, correct, explanation]);
+
   const handleSubmit = () => {
-    if (selected !== null) {
-      setSubmitted(true);
-    }
+    if (selected !== null) setSubmitted(true);
   };
 
   const handleReset = () => {
     setSelected(null);
     setSubmitted(false);
   };
+
+  // Unique name per quiz instance to avoid radio button conflicts
+  const radioName = useMemo(() => `quiz-${Math.random().toString(36).slice(2, 8)}`, []);
 
   return (
     <div
@@ -81,7 +97,7 @@ export default function Quiz({ question, options }: QuizProps) {
             >
               <input
                 type="radio"
-                name="quiz-option"
+                name={radioName}
                 checked={selected === i}
                 onChange={() => !submitted && setSelected(i)}
                 disabled={submitted}

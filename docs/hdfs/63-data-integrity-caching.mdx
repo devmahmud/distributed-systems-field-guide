@@ -5,6 +5,12 @@ sidebar_position: 63
 
 A block stored on disk today might silently corrupt tomorrow -- bit rot, faulty network hardware, and software bugs all introduce errors. HDFS cannot blindly trust that the bytes a DataNode returns are the bytes a client originally wrote. It uses [checksums](/docs/system-design-patterns/95-14-checksum) to catch corruption and a centralized caching layer to accelerate hot data.
 
+<ThinkFirst question="HDFS stores blocks on multiple DataNodes, but replication alone does not detect corruption -- it only provides redundancy. How would you verify that the bytes a DataNode returns are the bytes originally written, without comparing against other replicas?">
+
+HDFS computes a checksum for each block at write time and stores it alongside the data. On every read, the client recomputes the checksum and compares it against the stored value. If they do not match, the block is corrupt and the client fetches it from a different replica. Additionally, each DataNode runs a background block scanner that periodically verifies all blocks, catching corruption even in data that is rarely read.
+
+</ThinkFirst>
+
 ## Data integrity
 
 When a client writes a file to HDFS, it computes a **checksum for each block** and stores these checksums in a separate hidden file within the same HDFS namespace. On every read, the client verifies the received data against the stored checksum. If the checksum does not match, the client retrieves that block from a different replica.
@@ -30,6 +36,12 @@ Checksums are a recurring theme across distributed systems. [GFS](/docs/gfs/goog
 Checksums detect corruption but do not prevent it. If all three replicas of a block become corrupted before the block scanner or a client read catches it, the data is permanently lost. This is rare but possible, which is why HDFS also supports [erasure coding](/docs/hdfs/hdfs-characteristics#erasure-coding) as an alternative to pure replication.
 :::
 
+<ThinkFirst question="Most distributed file systems rely on the OS buffer cache for caching, but the OS cache has no global view. What advantage would a centralized cache managed by the NameNode provide over independent OS caches on each DataNode?">
+
+A centralized cache avoids redundant caching: instead of all N replicas being cached independently in RAM across N DataNodes, the NameNode can pin only M of N replicas, saving memory cluster-wide. The NameNode can also expose cache locations to MapReduce schedulers, enabling cache-aware task placement and zero-copy reads -- optimizations that independent OS caches on each node cannot coordinate.
+
+</ThinkFirst>
+
 ## Caching
 
 By default, every block read goes to disk. For frequently accessed files, this disk I/O becomes a bottleneck. HDFS provides a **Centralized Cache Management** scheme that lets users explicitly specify paths to cache in DataNode memory.
@@ -52,3 +64,15 @@ By default, every block read goes to disk. For frequently accessed files, this d
 :::tip[Interview angle]
 Centralized cache management is a good example of a system-wide optimization that a distributed OS buffer cache cannot provide. The NameNode has a global view of the cluster, so it can decide *which* replicas to cache and avoid redundant caching across nodes. This is a strong talking point when discussing the advantages of a centralized metadata server.
 :::
+
+<Quiz
+  question="What would happen if HDFS relied solely on OS buffer caches on each DataNode instead of providing centralized cache management?"
+  options={[
+    "Performance would be similar since the OS cache is efficient at caching frequently accessed data",
+    "All N replicas of a hot block would be cached independently in RAM across N DataNodes, wasting (N-1) copies worth of memory, and MapReduce schedulers could not make cache-aware task placement decisions",
+    "DataNodes would use less memory because the OS cache is more space-efficient",
+    "The NameNode would need to track cache state on every DataNode"
+  ]}
+  correctIndex={1}
+  explanation="Without centralized cache management, the OS on each DataNode independently caches frequently accessed blocks. If a block has 3 replicas and all are hot, all 3 copies sit in RAM across the cluster -- a 3x waste. Centralized management lets the NameNode pin only M of N replicas in cache, saving memory. Additionally, the NameNode can expose cache locations to MapReduce schedulers, enabling cache-aware task placement and zero-copy reads that the OS cache alone cannot coordinate."
+/>

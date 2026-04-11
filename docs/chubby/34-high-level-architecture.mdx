@@ -5,6 +5,12 @@ sidebar_position: 34
 
 How does a single lock service handle coordination for thousands of distributed processes without becoming a bottleneck itself? Chubby's architecture answers this with a compact, replicated design built on top of Paxos consensus.
 
+<ThinkFirst question="You need to build a coordination service for thousands of distributed processes. Should it use an even or odd number of replicas, and why?">
+
+Use an odd number (typically 5). Consensus protocols like Paxos require a majority to agree, so with 5 replicas you can tolerate 2 failures (majority = 3). Using an even number like 4 gives you the same fault tolerance as 3 (majority = 3, tolerates 1 failure) but wastes an extra replica. An odd number maximizes fault tolerance per replica.
+
+</ThinkFirst>
+
 ## Core terminology
 
 | Term | Definition |
@@ -83,3 +89,13 @@ Chubby was originally a pure lock service, but its creators discovered that asso
 :::warning
 Chubby deliberately omits append, seek, move, symbolic links, and hard links. Files can only be read or written in their entirety. This is by design -- Chubby is a coordination service, not a file system. If you need partial reads/writes, use [GFS](/docs/gfs/google-file-system-introduction) or [BigTable](/docs/bigtable/bigtable-introduction) instead.
 :::
+
+<Quiz
+  question="Chubby routes all client requests through a single elected master. What would happen if Chubby instead allowed clients to read from any replica (not just the master)?"
+  options={[
+    { text: "Read performance would improve with no downside since all replicas have the same data.", explanation: "Replicas may lag behind the master due to asynchronous replication. A client reading from a stale replica could see an old lock state or outdated configuration, potentially causing two processes to believe they both hold a lock -- exactly the kind of bug Chubby exists to prevent." },
+    { text: "Clients could read stale lock state or outdated configuration from a lagging replica, which could cause two processes to simultaneously believe they hold the same lock -- violating Chubby's core consistency guarantee.", correct: true, explanation: "Chubby is a CP system precisely because it routes all operations through the master, ensuring linearizable reads. If a client reads a lock file from a stale replica, it might not see that another process just acquired the lock. For a coordination service, stale reads are far worse than slightly higher latency." },
+    { text: "The system would become AP instead of CP, which is generally better.", explanation: "For a lock service, AP behavior is catastrophic. The entire point of Chubby is to provide strong consistency guarantees for coordination primitives like leader election and distributed locking. Serving stale lock data defeats the purpose of the service." },
+    { text: "Chubby already allows reads from any replica.", explanation: "Chubby routes all client requests (reads and writes) through the master to maintain linearizable consistency. Replicas participate in Paxos consensus but do not serve client requests directly." },
+  ]}
+/>

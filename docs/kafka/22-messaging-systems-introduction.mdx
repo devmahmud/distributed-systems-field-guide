@@ -15,6 +15,12 @@ Imagine a log aggregation service receiving hundreds of log entries per second f
 
 A **messaging system** solves all three by sitting between producers and consumers -- buffering traffic spikes, decoupling components, and persisting messages until they're safely consumed.
 
+<ThinkFirst question="Before reading on, consider: if you had dozens of microservices that all needed to communicate, why not just use direct HTTP calls between them? What problems would arise at scale?">
+
+Direct HTTP calls create tight coupling -- every producer must know every consumer's address and protocol. At scale, this leads to an explosion of point-to-point connections, no buffering during traffic spikes, and lost messages when services go down. A messaging system solves all three by sitting in the middle as an asynchronous buffer that decouples producers from consumers.
+
+</ThinkFirst>
+
 ## What is a messaging system?
 
 A messaging system transfers data between services **asynchronously**. Producers send messages without knowing (or caring) who consumes them. Consumers process messages at their own pace. This **decoupling** is the key architectural benefit.
@@ -47,6 +53,12 @@ flowchart LR
     Q -- M2 --> C2[Consumer 2]
     Q -- M3 --> C1
 ```
+
+<ThinkFirst question="You just saw the queue model where each message goes to exactly one consumer. What if you need multiple independent services to each receive every message -- for example, an order event that needs to update inventory, send a confirmation email, and trigger analytics? How would you modify the queue model?">
+
+You would use the publish-subscribe (pub-sub) model, where messages are organized into topics and all subscribers to a topic receive every message independently. This way, inventory, email, and analytics services each get their own copy of every order event without interfering with each other.
+
+</ThinkFirst>
 
 ### Publish-subscribe (pub-sub)
 
@@ -83,3 +95,15 @@ Most messaging systems implement either queue or pub-sub. Kafka implements **bot
 | **Guaranteed delivery** | Persist messages so they survive producer/consumer failures |
 | **Architectural decoupling** | Producers and consumers don't need to know about each other |
 | **Scalability** | Add consumers to increase throughput without touching producers |
+
+<Quiz
+  question="What would happen if you used a pure queue model for an e-commerce system where order events need to be processed by both the shipping service and the billing service?"
+  options={[
+    "Both services would receive every order event and process it independently.",
+    "Each order event would go to only one of the two services, so some orders would never be shipped or never be billed.",
+    "The queue would duplicate every message automatically for each consumer.",
+    "The producer would need to send each message twice, once per service."
+  ]}
+  correct={1}
+  explanation="In a pure queue (point-to-point) model, each message is delivered to exactly one consumer. If shipping and billing are both consuming from the same queue, each order event goes to only one of them -- leading to missed processing. This is exactly why the pub-sub model exists: it lets multiple independent subscribers each receive every message. Kafka solves this elegantly with consumer groups, supporting both models simultaneously."
+/>

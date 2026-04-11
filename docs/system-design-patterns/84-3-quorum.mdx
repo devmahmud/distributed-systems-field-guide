@@ -5,6 +5,12 @@ sidebar_position: 84
 
 You replicate data to 3 nodes for fault tolerance. A client writes a new value to Node A, but the write hasn't propagated to Nodes B and C yet. Another client reads from Node B and gets stale data. How do you guarantee that reads always see the latest write, without waiting for *every* replica to acknowledge?
 
+<ThinkFirst question="You replicate data to 3 nodes. A write goes to Node A, but hasn't propagated to B and C yet. A read from Node B returns stale data. How would you guarantee reads always see the latest write without requiring all 3 nodes to participate in every operation?">
+
+Require enough nodes in both reads and writes so that the two sets always overlap. If you write to at least 2 of 3 nodes and read from at least 2 of 3 nodes, at least one node in every read has seen the latest write. This is the quorum formula: R + W > N guarantees overlap, where N is the replica count, W is the write quorum, and R is the read quorum.
+
+</ThinkFirst>
+
 ## Background
 
 Replication creates copies of data for durability and availability. But it also creates a consistency problem: at any moment, different replicas may have different versions of the data. The question is: how many replicas need to participate in an operation before you can trust the result?
@@ -65,3 +71,13 @@ This per-query tuning is one of Cassandra's most powerful features.
 
 ### Chubby
 [Chubby](/docs/chubby/chubby-introduction) uses Paxos, which requires a **majority quorum** for all writes. In a typical 5-node Chubby cell, writes need acknowledgment from at least 3 nodes. This gives Chubby its strong consistency guarantee.
+
+<Quiz
+  question="You have a system with N=3, W=1, R=1. A network partition splits the cluster so that Node A is isolated from Nodes B and C. A client writes to Node A. Another client reads from Node B. What happens?"
+  options={[
+    { text: "The read returns the latest data because consistent hashing routes both operations to the correct node.", explanation: "Consistent hashing determines which nodes hold the data, but it doesn't guarantee consistency. With W=1 and R=1, the write only reaches Node A, and the read only checks Node B -- there's no overlap guarantee." },
+    { text: "The read returns stale data because R + W (1 + 1 = 2) is not greater than N (3), so there is no guaranteed overlap between the write set and read set -- the client may read from a node that never received the write.", correct: true, explanation: "This is the fundamental quorum math. With W=1, R=1, N=3, the write could go to any one node and the read could go to any other node. There's no guarantee they overlap. During a partition, this becomes even worse: the write goes to the isolated node, and the read goes to a connected node that never received it. For strong consistency, you need R + W > N." },
+    { text: "The write would fail because it can't reach a quorum.", explanation: "With W=1, only one node needs to acknowledge. The write succeeds on Node A even though it's isolated. This is how sloppy quorum systems like Dynamo maintain availability during partitions -- at the cost of consistency." },
+    { text: "Both operations would be rejected because the system detects the partition.", explanation: "With W=1 and R=1, neither operation requires coordination with other nodes. Both succeed independently, which is exactly the problem -- they succeed without any consistency guarantee." },
+  ]}
+/>

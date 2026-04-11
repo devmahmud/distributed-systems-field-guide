@@ -7,6 +7,12 @@ SSTables are immutable -- great for write performance, but it means updates and 
 
 **Compaction** is the process of merging multiple SSTables into fewer, cleaner ones.
 
+<ThinkFirst question="SSTables are immutable, so updates create new entries and deletes add tombstones. Over time, what problems does this cause for reads and disk usage?">
+
+Reads degrade because each query must scan multiple SSTables and merge their results, encountering obsolete versions and tombstones along the way. Disk usage grows because old versions of data and tombstone markers consume space even though they are logically superseded. Compaction is needed to merge SSTables, keep only the latest versions, and reclaim space from expired tombstones.
+
+</ThinkFirst>
+
 ## What compaction does
 
 During compaction:
@@ -31,6 +37,12 @@ flowchart LR
 - Obsolete data removed → **disk space reclaimed**
 - Fresher Bloom filters → **more accurate filtering**
 
+<ThinkFirst question="Cassandra offers multiple compaction strategies. If you had a time-series workload (sensor data arriving in timestamp order, rarely updated, queried by time range), which strategy would you choose and why?">
+
+Time-Window Compaction Strategy (TWCS) is ideal. It groups SSTables by time window, so data from the same period is compacted together. Since time-series data is append-only (never updated after the window closes), TWCS avoids recompacting old data. When data expires, you can drop entire SSTables for a window at once rather than tombstoning individual rows, which is far more efficient.
+
+</ThinkFirst>
+
 ## Compaction strategies
 
 | Strategy | Best for | How it works |
@@ -48,3 +60,13 @@ Compaction is the deferred cost: it reorganizes data in the background using seq
 :::tip[Interview angle]
 When asked "How does Cassandra achieve such high write throughput?", the answer is: all writes are sequential appends (commit log + SSTable flush), and compaction amortizes the reorganization cost in the background. The trade-off: reads are more complex (must merge across MemTable + multiple SSTables) and compaction consumes background I/O.
 :::
+
+<Quiz
+  question="You switch from Size-Tiered Compaction (STCS) to Leveled Compaction (LCS) on a write-heavy table. What trade-off should you expect?"
+  options={[
+    { text: "Read latency improves because LCS limits SSTables per partition, but write amplification increases because data is rewritten more frequently across levels.", correct: true, explanation: "LCS organizes SSTables into levels where each level is 10x the size of the previous one, guaranteeing at most one SSTable per partition per level. This makes reads predictable. However, promoting data across levels requires rewriting it multiple times, significantly increasing write amplification compared to STCS." },
+    { text: "Both read and write performance improve because LCS is strictly better than STCS.", explanation: "No compaction strategy dominates in all scenarios. LCS trades higher write amplification for better read performance. For write-heavy workloads with few reads, STCS is often the better choice." },
+    { text: "Disk usage decreases because LCS compacts more aggressively.", explanation: "LCS may temporarily use more disk during compaction because it needs space for the new SSTable before deleting the old ones. The steady-state disk usage can be lower, but the peak usage during compaction is a real concern." },
+    { text: "Read latency stays the same because the number of SSTables does not change.", explanation: "LCS fundamentally changes the SSTable organization. It caps the number of SSTables per partition per level, which directly reduces the number of SSTables a read must consult." },
+  ]}
+/>

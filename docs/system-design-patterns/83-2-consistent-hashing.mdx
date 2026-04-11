@@ -7,6 +7,12 @@ You have 4 servers storing user data. You hash each user's ID and take `hash % 4
 
 Consistent hashing solves this by ensuring that **adding or removing a server moves only a small fraction of keys**.
 
+<ThinkFirst question="You have N servers and use hash(key) % N to assign keys. You add one server. How many keys need to move, and how would you design a better scheme?">
+
+With hash % N, changing N remaps nearly all keys -- about (N-1)/N of them move. A better scheme would map both keys and servers onto the same ring so that adding a server only affects keys in the range it takes over from its neighbor. This way, adding one server to an N-server cluster moves only ~1/N of the keys instead of ~(N-1)/N.
+
+</ThinkFirst>
+
 ## Background
 
 **Data partitioning** -- distributing data across multiple nodes -- is fundamental to any scalable system. Two challenges arise:
@@ -140,3 +146,13 @@ Consistent hashing is the default answer to "How do you distribute data across n
 
 ### Cassandra
 [Cassandra](/docs/cassandra/cassandra-introduction) adopted the same approach -- consistent hashing with vnodes -- directly from Dynamo. Each Cassandra node is assigned multiple tokens on the ring. The number of vnodes per node is configurable, allowing heterogeneous clusters.
+
+<Quiz
+  question="In a consistent hashing ring with virtual nodes, one physical node fails. What would happen if that node had only 1 vnode (basic consistent hashing) versus 256 vnodes?"
+  options={[
+    { text: "Recovery would be faster with 1 vnode because less data needs to move.", explanation: "The total amount of data is the same regardless of vnode count. With 1 vnode, all the data moves to a single neighbor, creating a hotspot. With 256 vnodes, the data is spread across many neighbors, enabling parallel recovery." },
+    { text: "With 1 vnode, all the failed node's data lands on a single neighbor (creating a hotspot and slow recovery). With 256 vnodes, the data is spread across many nodes, enabling parallel recovery and avoiding overloading any single node.", correct: true, explanation: "This is one of the primary reasons vnodes exist. With basic consistent hashing, a node failure doubles the load on its clockwise neighbor. With 256 vnodes scattered across the ring, the failed node's data is distributed among many different physical nodes, each absorbing a small fraction of the extra load. Recovery is parallelized across all these nodes." },
+    { text: "There would be no difference because consistent hashing already distributes data evenly.", explanation: "Basic consistent hashing (1 position per node) does not guarantee even distribution -- it depends on where nodes happen to land on the ring. Vnodes smooth out this unevenness by giving each node many positions." },
+    { text: "With 256 vnodes, the recovery would be slower because more metadata needs to be updated.", explanation: "The metadata overhead of updating vnode assignments is negligible compared to the data movement cost. The parallelism benefit of spreading recovery across many nodes far outweighs any metadata update cost." },
+  ]}
+/>

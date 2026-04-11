@@ -5,6 +5,12 @@ sidebar_position: 72
 
 Every Tablet in BigTable ultimately lives on disk as a set of **SSTables** (Sorted String Tables). Understanding the SSTable format is essential because it determines how BigTable achieves fast reads from disk -- often with a single disk seek.
 
+<ThinkFirst question="You need a file format for storing sorted key-value data on disk that supports fast lookups (ideally one disk seek) and efficient range scans. The file should never be modified after creation. How would you design it?">
+
+You would store sorted key-value pairs in fixed-size data blocks with a block index at the end of the file. Loading only the index into memory lets you binary-search for the right block and read it with a single disk seek. Making the file immutable after creation eliminates the need for write locks, simplifies concurrent reads, and enables safe sharing of files across multiple consumers.
+
+</ThinkFirst>
+
 ## How Tablets are stored in GFS
 
 BigTable persists data in [GFS](/docs/gfs/google-file-system-introduction) using the SSTable file format:
@@ -110,3 +116,13 @@ flowchart LR
 :::warning
 The MemTable is the only mutable data structure in the storage path. If a Tablet server crashes before flushing, the MemTable contents are lost -- the commit log is the sole recovery mechanism. This is why the [Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) pattern is non-negotiable in LSM-based systems.
 :::
+
+<Quiz
+  question="What would happen if BigTable made SSTables mutable -- allowing in-place updates instead of always creating new SSTables?"
+  options={[
+    { text: "Write performance would improve because you wouldn't need compaction.", explanation: "In-place updates require random disk I/O (seeking to the right position), which is orders of magnitude slower than the sequential writes that produce new SSTables. You would trade compaction cost for much worse write throughput." },
+    { text: "The system would need complex locking for concurrent reads and writes, tablet splitting would become much harder since SSTables could no longer be shared, and garbage collection would require tracking individual cell references instead of whole files.", correct: true, explanation: "SSTable immutability is not an arbitrary choice -- it enables three critical properties: lock-free concurrent reads, simple tablet splitting through SSTable sharing, and straightforward garbage collection by deleting entire files. Making SSTables mutable would undermine all three, adding significant complexity for minimal benefit." },
+    { text: "Read performance would improve because you'd always find the latest version in one file.", explanation: "While avoiding multi-file merges sounds appealing, in-place updates scatter writes randomly across disk, degrading both write and sequential read performance. The merge cost is efficiently mitigated by Bloom filters and compaction." },
+    { text: "There would be no significant impact since SSTables are just a storage detail.", explanation: "SSTable immutability is a foundational design decision, not a minor detail. It directly enables concurrent reads without locks, efficient tablet splitting, and the entire LSM-tree architecture." },
+  ]}
+/>

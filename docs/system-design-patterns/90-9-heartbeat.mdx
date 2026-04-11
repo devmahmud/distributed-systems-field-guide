@@ -5,6 +5,12 @@ sidebar_position: 90
 
 A server in your cluster just stopped responding. Is it dead? Is the network down? Is it just slow? And critically -- how long do you wait before you start moving its work to other nodes?
 
+<ThinkFirst question="A server in your cluster stopped responding. You can't tell if it's dead, partitioned, or just slow. How would you design a failure detection mechanism, and what is the fundamental trade-off in choosing a timeout value?">
+
+Have each server periodically send "I'm alive" messages (heartbeats) to a monitoring server. If no heartbeat arrives within a timeout, presume the server is dead. The trade-off: a short timeout detects real failures quickly but triggers false alarms on slow nodes (causing unnecessary failover). A long timeout avoids false alarms but delays detection of actual crashes. No single timeout value is optimal for all conditions.
+
+</ThinkFirst>
+
 ## Background
 
 In a distributed system, nodes need to know which other nodes are alive. This sounds trivial, but it's one of the fundamental challenges of distributed computing. You can't simply "check" if a remote node is alive -- all you can do is send it a message and see if it responds. If it doesn't respond, you don't know whether the node is dead, the network is partitioned, or the response is just delayed.
@@ -55,3 +61,13 @@ Kafka brokers send heartbeats to ZooKeeper to maintain their session. If a broke
 
 ### Chubby
 [Chubby](/docs/chubby/chubby-introduction) uses a session-based heartbeat mechanism. Clients maintain a session with the Chubby master through periodic KeepAlive messages. If the session lapses, the client loses its locks and cached data -- a deliberate design choice that prevents stale locks from persisting.
+
+<Quiz
+  question="A 1,000-node cluster uses centralized heartbeat (every node sends heartbeats to a single leader). The leader receives 1,000 heartbeats per interval. What problem does this create if the cluster grows to 100,000 nodes?"
+  options={[
+    { text: "No problem -- the leader just processes more heartbeats.", explanation: "At 100,000 heartbeats per interval (e.g., every second), the leader is processing and tracking 100,000 messages per second just for failure detection. This consumes significant CPU, memory, and network bandwidth that could be used for actual work." },
+    { text: "The leader becomes a bottleneck, overwhelmed by 100,000 heartbeats per interval, potentially missing real heartbeats and falsely marking healthy nodes as dead -- this is why large decentralized clusters use gossip protocol instead, which requires only O(N) messages total across all nodes.", correct: true, explanation: "Centralized heartbeat creates O(N) load on a single node. At extreme scale, the leader spends more time processing heartbeats than doing useful work. Gossip protocol distributes the load: each node gossips with one random peer per round, spreading failure information across the cluster in O(log N) rounds with O(N) total messages -- no single node bears the full load." },
+    { text: "The heartbeat interval should be increased to reduce load.", explanation: "Increasing the interval reduces load but also increases the time to detect failures. At 100,000 nodes, failures are statistically frequent. A 30-second heartbeat interval means 30 seconds of sending requests to dead nodes on average." },
+    { text: "Each node should send heartbeats to all other nodes instead.", explanation: "All-to-all heartbeats generate O(N^2) messages per interval. At 100,000 nodes, that's 10 billion messages per interval -- far worse than the centralized approach." },
+  ]}
+/>

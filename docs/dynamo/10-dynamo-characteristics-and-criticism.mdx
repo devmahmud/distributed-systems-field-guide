@@ -3,6 +3,12 @@ title: 'Dynamo Characteristics and Criticism'
 sidebar_position: 10
 ---
 
+<ThinkFirst question="Dynamo is completely decentralized — no master node, no central coordinator. What responsibilities must EVERY node in the cluster take on as a consequence of this design?">
+
+Without a master, every node must be capable of performing all cluster functions independently. Each node must serve as a request coordinator (handling put/get operations for any key), maintain its own view of the cluster topology and detect failures (via gossip), and manage local data storage. This means every node runs the full Dynamo stack — there is no specialization. The benefit is no single point of failure, but the cost is that every node carries the overhead of membership management, failure detection, and coordination logic.
+
+</ThinkFirst>
+
 ## What each Dynamo node does
 
 Because Dynamo is completely decentralized (unlike [GFS](/docs/gfs/google-file-system-introduction) or [BigTable](/docs/bigtable/bigtable-introduction)), every node serves three functions simultaneously:
@@ -36,6 +42,12 @@ Dynamo doesn't mandate a specific storage backend. Different Amazon services cho
 | **Durable** | Data persisted to disk on multiple nodes. |
 | **Eventually consistent** | Default behavior -- writes propagate asynchronously, reads may temporarily see stale data. |
 
+<ThinkFirst question="Dynamo was designed for Amazon's internal trusted network. What security risks arise if you deployed a Dynamo-style system on an untrusted network?">
+
+Without authentication, any machine on the network can join the cluster and pretend to be a Dynamo node. A malicious node could accept writes and silently discard them, serve corrupted data for reads, or poison the gossip protocol with false information about the ring topology. DHTs are particularly vulnerable to Sybil attacks (one attacker creates many fake node identities to control a large portion of the ring) and routing table poisoning (injecting false membership data via gossip). Dynamo has no defense against any of these because it was never designed for adversarial environments.
+
+</ThinkFirst>
+
 ## Criticism
 
 No system is perfect. Dynamo's design has real limitations that are worth understanding:
@@ -62,6 +74,16 @@ Dynamo is internal to Amazon, but its ideas spread widely:
 | [Riak](https://riak.com/) | Nearly everything -- the most faithful Dynamo clone | Added CRDTs for automatic conflict resolution |
 | [Voldemort](http://www.project-voldemort.com/voldemort/) | Key-value model, consistent hashing, quorum | LinkedIn's internal use case |
 | [DynamoDB](https://aws.amazon.com/dynamodb/) | Inspired by Dynamo's ideas | Completely different implementation -- managed service with strong consistency option |
+
+<Quiz
+  question="You are building a new distributed key-value store for a public cloud service, inspired by Dynamo. Which of Dynamo's design decisions would be MOST problematic to carry over unchanged?"
+  options={[
+    { text: "Consistent hashing with virtual nodes — it does not scale to cloud workloads", explanation: "Consistent hashing with virtual nodes is actually well-suited to cloud environments. It handles dynamic scaling gracefully and is used by many production cloud systems like Cassandra and DynamoDB. This is one of Dynamo's most portable design decisions." },
+    { text: "No security model — Dynamo has no authentication, authorization, or encryption, which is unacceptable on untrusted networks", correct: true, explanation: "Dynamo was designed for Amazon's trusted internal network and has zero security features. On a public cloud, any client or node could be malicious. Without authentication, attackers could join the cluster, poison gossip, steal data, or corrupt writes. This is the most fundamental gap because it is not just a performance trade-off — it is a safety requirement for any multi-tenant or public-facing system." },
+    { text: "Sloppy quorum — it causes too many conflicts for practical use", explanation: "Sloppy quorum does increase the chance of conflicts, but many production systems (Riak, Voldemort) use it successfully. The conflict rate depends on the workload, and for many use cases the trade-off of always-available writes is worth the occasional conflict resolution." },
+    { text: "Gossip protocol — O(log N) convergence is too slow for cloud-scale clusters", explanation: "Gossip converges in O(log N) rounds, which means even a 10,000-node cluster converges in about 14 seconds. This is fast enough for membership changes, which are relatively infrequent. Many production cloud systems use gossip successfully at large scale." },
+  ]}
+/>
 
 :::tip[Interview angle]
 When discussing Dynamo's limitations, show that you understand the trade-offs are intentional. Full routing tables are the price of decentralization. Leaky abstractions are the price of eventual consistency. No security is a conscious scope limitation. Every design decision has a cost -- the question is whether the benefit justifies it for your use case.

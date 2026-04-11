@@ -7,6 +7,12 @@ You've detected a [split-brain](/docs/system-design-patterns/93-12-split-brain) 
 
 **Fencing** ensures the zombie can't do any damage during this dangerous transition period.
 
+<ThinkFirst question="Generation numbers ensure followers reject stale commands. But what about the window between the new leader taking over and the zombie leader learning it's been replaced? During that window, the zombie can still write to shared storage. How do you close this gap?">
+
+Proactively block the old leader's access to shared resources -- either by revoking its storage credentials (resource fencing) or by shutting down the old leader entirely (node fencing / STONITH). This is the "sender side" of the defense: generation numbers protect at the "recipient side" by letting followers reject stale commands, while fencing prevents the zombie from issuing commands in the first place.
+
+</ThinkFirst>
+
 ## Background
 
 In a leader-follower setup, detecting that the old leader is stale (via generation numbers) isn't enough. Consider this timeline:
@@ -78,3 +84,13 @@ Chubby's [lease](/docs/system-design-patterns/89-8-lease) mechanism is a form of
 :::tip[Interview angle]
 Fencing comes up as a follow-up to split-brain: "OK, you have generation numbers. But what about the window before the zombie knows it's been replaced?" The answer: fence the old leader -- either block its resource access or kill the node. Always mention both the generation number (logical safety) and fencing (physical safety) as complementary defenses.
 :::
+
+<Quiz
+  question="HDFS uses STONITH (node fencing) to kill the old NameNode during failover. What would happen if the new NameNode started serving before the STONITH operation completed?"
+  options={[
+    { text: "The generation number would protect against conflicts.", explanation: "Generation numbers protect follower nodes from accepting stale commands, but the shared edit log (storage) may not validate generation numbers. If both NameNodes write to the edit log simultaneously, the log can become corrupted regardless of generation numbers." },
+    { text: "Both NameNodes could write to the shared edit log simultaneously, corrupting the file system's metadata -- which is why HDFS requires the STONITH to complete before the new NameNode begins serving.", correct: true, explanation: "The edit log is the source of truth for HDFS metadata. If two NameNodes write to it concurrently, the log becomes inconsistent -- potentially mixing metadata from two different views of the file system. This corruption could make files inaccessible, create phantom entries, or lose track of block locations. STONITH ensures the old NameNode is definitively stopped before the new one starts." },
+    { text: "The old NameNode would detect the new one and shut itself down.", explanation: "During a GC pause or network partition, the old NameNode cannot detect anything. It may continue operating with its stale in-memory state, unaware that a new NameNode has taken over." },
+    { text: "DataNodes would simply ignore the old NameNode's commands.", explanation: "While DataNodes could eventually learn about the new NameNode through heartbeats, there is a window where they might accept commands from both. More critically, the shared edit log doesn't have this protection -- both NameNodes can write to it directly." },
+  ]}
+/>

@@ -5,6 +5,12 @@ sidebar_position: 46
 
 How do you store a multi-terabyte file across thousands of commodity machines that are constantly failing? GFS answers this with a three-component architecture: a single **master**, many **ChunkServers**, and **clients** that talk to both.
 
+<ThinkFirst question="If you had to store a 1TB file across many commodity servers, what fundamental problems would you need to solve?">
+
+You need to solve three fundamental problems: (1) **splitting** the data into manageable pieces that can be distributed across machines, (2) **locating** those pieces later by maintaining a mapping from files to their constituent chunks and the servers storing them, and (3) **surviving failures** by replicating each piece to multiple servers so that no single machine failure causes data loss.
+
+</ThinkFirst>
+
 ## Chunks
 
 GFS splits every file into fixed-size **chunks** of 64MB. This is orders of magnitude larger than a typical filesystem block (4KB), and the choice is deliberate -- large chunks mean fewer chunks per file, less metadata, and fewer round-trips to the master.
@@ -80,6 +86,12 @@ The master coordinates the entire cluster. Its responsibilities include:
 6. **Fault tolerance** -- the master replicates its state to remote machines so it can be restored quickly after failure
 7. **Global optimization** -- a single centralized master has a global view, enabling optimal decisions about chunk placement and load balancing
 
+<ThinkFirst question="Why does GFS have clients talk directly to ChunkServers for data, instead of routing everything through the master?">
+
+If the master handled every byte of data, its network bandwidth and CPU would be consumed by multi-terabyte data transfers, making it unable to serve metadata requests for other clients. By separating the control plane (metadata via master) from the data plane (file bytes via ChunkServers), the master stays lightweight and the system scales horizontally by adding more ChunkServers.
+
+</ThinkFirst>
+
 ## Client
 
 The GFS client library links into every application that uses GFS. It handles metadata operations (create, delete, lookup) by talking to the master, and data operations (read, write) by talking directly to ChunkServers.
@@ -92,3 +104,15 @@ Neither clients nor ChunkServers cache file data:
 | ChunkServer | No (relies on Linux buffer cache) | The OS already caches frequently accessed data in memory |
 
 This "no application-level data caching" design eliminates cache coherence problems entirely -- a significant simplification compared to systems like [HDFS](/docs/hdfs/hadoop-distributed-file-system-introduction), which later adopted a similar approach.
+
+<Quiz
+  question="What would happen if the GFS master stored data AND metadata, instead of separating the control and data planes?"
+  options={[
+    "The system would be more consistent because all operations go through one server",
+    "The master would become a bandwidth bottleneck since all file data would flow through it, limiting total cluster throughput",
+    "Clients would benefit from lower latency due to fewer network hops",
+    "ChunkServers would become unnecessary"
+  ]}
+  correctIndex={1}
+  explanation="The master handles metadata for the entire cluster. If it also served data, its network bandwidth and CPU would be consumed by multi-terabyte data transfers, preventing it from serving metadata requests for other clients. Separating control flow (metadata) from data flow (file bytes) keeps the master lightweight and lets the system scale by adding ChunkServers without overloading the master."
+/>

@@ -5,6 +5,12 @@ sidebar_position: 41
 
 Chubby's read-to-write ratio is heavily skewed toward reads. Without caching, every read would hit the master -- and at Google's scale (90,000+ clients per cell), that would be unsustainable. Chubby's caching strategy must deliver performance while maintaining **strict consistency** -- a much harder problem than caching in eventually consistent systems.
 
+<ThinkFirst question="Chubby serves 90,000+ clients per cell, and reads vastly outnumber writes. How would you design a caching strategy that maintains strict consistency (every read sees the latest write) while reducing master load?">
+
+Use a write-through, invalidate-on-write protocol. Cache file contents, metadata, and handles at the client. When a write arrives at the master, block the write and send invalidation messages to all clients that cached the affected data. Only apply the write after all clients acknowledge the invalidation. This guarantees no client reads stale data, but it means write latency scales with the number of caching clients -- an acceptable trade-off for a read-heavy coordination service.
+
+</ThinkFirst>
+
 ## What gets cached?
 
 Chubby clients maintain a **consistent, write-through cache** in the client's memory. The cache holds:
@@ -71,3 +77,13 @@ Yes. If a client re-opens a previously opened file, only the first `Open()` call
 :::warning
 The invalidation protocol means **write latency scales with the number of caching clients**. A file cached by thousands of clients will take longer to update than one cached by ten. This is acceptable because Chubby is designed for rarely-changing data. If you find yourself writing frequently to Chubby, you are misusing the service -- consider [Kafka](/docs/kafka/kafka-introduction) or a database instead.
 :::
+
+<Quiz
+  question="A configuration file in Chubby is cached by 10,000 clients. What would happen if this file is updated 100 times per second?"
+  options={[
+    { text: "Chubby's caching would handle it efficiently since each client only needs to invalidate once.", explanation: "Each update triggers invalidation messages to all 10,000 caching clients, and the write blocks until all acknowledge. At 100 updates/second, the master would be sending 1 million invalidation messages per second just for this one file, creating massive backpressure." },
+    { text: "Each write would block while 10,000 invalidation messages are sent and acknowledged, creating a cascading backlog where writes queue faster than invalidations can complete -- eventually overwhelming the master and degrading service for all clients.", correct: true, explanation: "Chubby's invalidation protocol is designed for rarely-changing data. Write latency is proportional to the number of caching clients. With 10,000 clients and 100 writes/second, the master spends almost all its time processing invalidations rather than serving other requests. This is a classic misuse of Chubby -- frequently-changing data belongs in a database or message queue, not a coordination service." },
+    { text: "The caching layer would automatically batch invalidations to handle the load.", explanation: "Chubby does not batch invalidations -- each write triggers a full invalidation cycle that must complete before the next write can be applied. The protocol is designed for correctness (linearizability), not throughput." },
+    { text: "Clients would simply stop caching the file after the first few invalidations.", explanation: "While Chubby does mark files as uncacheable during invalidation windows, this means all 10,000 clients would send every read directly to the master, creating even more load than the caching invalidation overhead." },
+  ]}
+/>

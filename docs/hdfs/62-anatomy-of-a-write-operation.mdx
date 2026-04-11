@@ -5,6 +5,12 @@ sidebar_position: 62
 
 A write to HDFS must replicate every block to multiple DataNodes before acknowledging success. This replication pipeline is the heart of HDFS's durability guarantee -- and the reason writes are slower than reads.
 
+<ThinkFirst question="HDFS must write every block to three DataNodes before acknowledging success. Should the client send the block to all three DataNodes simultaneously (fan-out), or should the DataNodes forward the block to each other in a chain (pipeline)? What are the bandwidth implications of each approach?">
+
+HDFS uses pipeline replication: the client sends the block to the first DataNode, which forwards it to the second, which forwards it to the third. Fan-out would require the client to use 3x its upload bandwidth to send the same data three times. Pipelining distributes the network load across DataNodes and uses the client's bandwidth efficiently -- each node only sends the data once. This is the same approach GFS uses for chunk replication.
+
+</ThinkFirst>
+
 ## Write flow step by step
 
 | Step | What happens |
@@ -70,3 +76,15 @@ The write pipeline is a frequent interview topic. Walk through it in order: clie
 ## What about the EditLog?
 
 Every metadata change (file creation, block allocation, file close) gets written to the [EditLog](/docs/system-design-patterns/86-5-write-ahead-log) before the NameNode applies it. This write-ahead log ensures that metadata survives NameNode crashes. The data blocks themselves are safe on the DataNodes; the EditLog protects the mapping between files and blocks.
+
+<Quiz
+  question="What would happen if HDFS acknowledged a write to the client after only one replica is written (instead of waiting for all three)?"
+  options={[
+    "Write throughput would triple because the pipeline is eliminated",
+    "Writes would be faster but the system would lose strong consistency -- a reader might see the data on one replica but not on others, and a single DataNode failure before replication completes could cause data loss",
+    "The NameNode would need to track partially-replicated blocks, but otherwise nothing changes",
+    "Clients would need to verify data integrity themselves"
+  ]}
+  correctIndex={1}
+  explanation="HDFS's all-replica acknowledgment is the mechanism that guarantees strong consistency. If the client is told 'write successful' after one replica, and that DataNode crashes before the other two replicas are written, the data is lost. Even if the DataNode survives, readers hitting the other two replicas would see stale data. Waiting for all replicas ensures that any read from any replica returns the same committed data, at the cost of higher write latency."
+/>

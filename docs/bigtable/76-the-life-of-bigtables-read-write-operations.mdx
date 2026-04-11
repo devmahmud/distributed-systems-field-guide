@@ -5,6 +5,12 @@ sidebar_position: 76
 
 What happens, step by step, when a client writes a row to BigTable? What about when it reads one? The write path prioritizes **durability and speed** (append-only log + in-memory buffer), while the read path prioritizes **freshness** (merge across MemTable and SSTables). Both paths bypass the master entirely.
 
+<ThinkFirst question="When a tablet server receives a write, it must both persist the data durably and make it available for reads. In what order should it write to the commit log, update the in-memory buffer, and acknowledge the client -- and why does the order matter?">
+
+The commit log must be written first (before acknowledgment) to ensure durability -- if the server crashes after acknowledging but before persisting, the client would believe the write succeeded when it was actually lost. The MemTable update happens after the log write but before or alongside the acknowledgment. This ordering is the Write-Ahead Log pattern: durability before acknowledgment, speed through sequential log appends.
+
+</ThinkFirst>
+
 ## Write request
 
 When a Tablet server receives a write:
@@ -71,3 +77,13 @@ sequenceDiagram
 :::warning
 A read may need to touch **every SSTable** that makes up a Tablet if the key exists in multiple files (due to updates and compaction lag). This is the main cost of LSM-based storage. BigTable mitigates this with [Bloom Filters](/docs/system-design-patterns/82-1-bloom-filters) (skip SSTables that definitely don't contain the key), caching (avoid repeated disk reads), and compaction (reduce the number of SSTables).
 :::
+
+<Quiz
+  question="What would happen if BigTable acknowledged writes to the client BEFORE appending to the commit log (reversing steps 3 and 5 in the write path)?"
+  options={[
+    { text: "Write latency would improve with no downside since GFS already provides replication.", explanation: "GFS replication protects against ChunkServer failures, not against tablet server crashes before the data reaches GFS. If the tablet server crashes after ACK but before the commit log write, the mutation is lost -- the client believes it succeeded, but it never reached durable storage." },
+    { text: "Acknowledged writes could be silently lost if the tablet server crashes between sending the ACK and writing to the commit log, violating durability guarantees and making the system unreliable for any application that depends on write confirmation.", correct: true, explanation: "This is why the Write-Ahead Log pattern is non-negotiable: the log write must happen before the acknowledgment. Sequential log appends are fast enough that the latency cost is minimal, but the durability guarantee is essential. Without it, every confirmed write is a lie until it reaches disk." },
+    { text: "The MemTable would serve as a backup, so no data would be lost.", explanation: "The MemTable is an in-memory data structure that is lost when the tablet server crashes. It is not a durability mechanism -- only the commit log on GFS provides that guarantee." },
+    { text: "Read performance would improve because the MemTable would be updated sooner.", explanation: "The MemTable update timing is independent of when the ACK is sent. The question is about the ordering of the commit log write and the acknowledgment, not about MemTable update timing." },
+  ]}
+/>

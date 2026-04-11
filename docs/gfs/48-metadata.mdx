@@ -15,6 +15,12 @@ The master stores three types of metadata:
 
 The first two types are persisted via an [operation log](/docs/system-design-patterns/86-5-write-ahead-log). The third is intentionally **not** persisted. Why? Because ChunkServers are the source of truth for their own chunks -- the master simply asks them at startup.
 
+<ThinkFirst question="Why would GFS choose NOT to persist chunk locations to disk, instead rebuilding them at startup by polling ChunkServers?">
+
+In a cluster with hundreds of machines, disks fail, servers get renamed, and chunks vanish constantly. If the master persisted chunk locations, it would face an endless synchronization problem keeping its on-disk records consistent with the real state of every ChunkServer. By treating ChunkServers as the source of truth for their own chunks and rebuilding location data at startup via polling and heartbeats, GFS eliminates this entire category of stale-data bugs.
+
+</ThinkFirst>
+
 ## In-memory metadata
 
 All metadata lives in the master's main memory, giving two benefits:
@@ -45,6 +51,12 @@ This design eliminates the problem of keeping the master and ChunkServers in syn
 This means that after a master restart, the system cannot serve reads until it has heard back from enough ChunkServers to know where chunks live. This is one reason master recovery time matters -- and why GFS uses checkpointing to minimize it.
 :::
 
+<ThinkFirst question="If the master crashes and restarts, how would you recover its state while minimizing recovery time?">
+
+You persist all metadata changes to a write-ahead operation log replicated to remote machines for durability. To avoid replaying the entire log on recovery (which could take a very long time), you periodically checkpoint the master's state into a compact format that can be memory-mapped directly. On restart, the master loads the latest checkpoint and replays only the log entries recorded after that checkpoint, keeping recovery time short regardless of how long the system has been running.
+
+</ThinkFirst>
+
 ## Operation log
 
 The operation log records every metadata change (namespace mutations and file-to-chunk mapping updates) in a persistent, ordered log. It serves two critical functions:
@@ -69,3 +81,15 @@ On recovery, the master loads the most recent checkpoint into memory and replays
 :::tip[Interview angle]
 The operation log + checkpoint pattern appears everywhere in distributed systems. [BigTable](/docs/bigtable/bigtable-introduction) uses a similar write-ahead log, and [HDFS NameNode](https://hadoop.apache.org/docs/current/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html) uses an equivalent fsimage + edit log structure. When discussing any system with a single coordinator, explaining how you'd persist and recover its state is essential.
 :::
+
+<Quiz
+  question="What would happen if the GFS master persisted chunk locations to disk instead of rebuilding them from ChunkServer reports at startup?"
+  options={[
+    "Recovery would be faster since the master wouldn't need to poll ChunkServers",
+    "The system would be more reliable because all state is on disk",
+    "The master would face constant synchronization headaches -- every disk failure, server rename, or spontaneous chunk loss would create stale location data on disk",
+    "There would be no change since chunk locations rarely change"
+  ]}
+  correctIndex={2}
+  explanation="In a cluster with hundreds of machines, disks fail, servers get renamed, and chunks vanish constantly. If the master persisted chunk locations, it would need to keep its on-disk records synchronized with the real state of every ChunkServer -- an endless consistency problem. By treating ChunkServers as the source of truth for their own chunks and rebuilding location data at startup via polling and heartbeats, GFS eliminates this entire category of synchronization bugs."
+/>

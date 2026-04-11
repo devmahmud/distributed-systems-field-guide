@@ -7,6 +7,12 @@ In a distributed system, deleting data is surprisingly dangerous. If you delete 
 
 Cassandra prevents this with **tombstones** -- markers that say "this data was intentionally deleted."
 
+<ThinkFirst question="In a distributed database with eventual consistency, why can't you simply delete a record by removing it from disk? What could go wrong when an offline replica comes back?">
+
+If you remove the record from Node A while Node B is offline, Node B still has the old copy. When Node B recovers and syncs via read repair or anti-entropy, it sees data on B that is missing from A and "helpfully" copies it back to A -- resurrecting the deleted data. You need a way to tell other replicas "this was intentionally deleted," which is exactly what a tombstone does.
+
+</ThinkFirst>
+
 ## How tombstones work
 
 When you execute a DELETE in Cassandra, the data isn't actually removed. Instead, Cassandra writes a **tombstone** -- a special marker with:
@@ -23,6 +29,12 @@ The TTL gives downed nodes time to recover and receive the tombstone via [read r
 ### Tombstone removal
 
 Tombstones are removed during [compaction](/docs/cassandra/compaction). When compaction encounters a tombstone whose TTL has expired, it discards both the tombstone and the underlying data permanently.
+
+<ThinkFirst question="Tombstones have a default TTL of 10 days. What would happen if you set the TTL to just 1 hour to save disk space?">
+
+If a replica is down for more than 1 hour, the tombstone expires and gets removed during compaction before the replica receives it. When that replica comes back online, it still has the original data, and since the tombstone no longer exists, anti-entropy repair would resurrect the deleted data. The 10-day TTL gives downed nodes a generous window to recover and receive tombstones, balancing disk usage against the risk of zombie data.
+
+</ThinkFirst>
 
 ## Common problems with tombstones
 
@@ -41,3 +53,13 @@ If your application frequently deletes and re-inserts data in the same partition
 :::tip[Interview angle]
 Tombstones illustrate a fundamental challenge in distributed systems: you can't just "delete" data because replicas that are offline might bring it back. The solution (soft deletes with TTLs) is a trade-off: you prevent zombie data but temporarily use more space and slow down reads. This applies beyond Cassandra -- any eventually consistent system with background repair faces the same problem.
 :::
+
+<Quiz
+  question="Your application deletes and re-inserts rows in the same partition thousands of times per day. Users report increasing read timeouts on that partition. What is the most likely cause and the best fix?"
+  options={[
+    { text: "The partition is too large. Split it by adding a second partition key column.", explanation: "While large partitions can be a problem, the scenario specifically involves repeated delete-and-reinsert cycles. The partition may not be large in live data, but it accumulates tombstones from all those deletes." },
+    { text: "Tombstones from the frequent deletes accumulate in the partition, and reads must scan through all of them to find live data. Redesign the data model to avoid deletes -- for example, use TTLs or overwrite rows instead of deleting them.", correct: true, explanation: "Each delete creates a tombstone that persists for the gc_grace_seconds period (default 10 days). Thousands of deletes per day means tens of thousands of tombstones that reads must filter through. The best fix is to redesign the data model to avoid explicit deletes -- using row TTLs for automatic expiration or overwriting existing rows instead of delete-then-insert." },
+    { text: "The compaction strategy is wrong. Switching to Leveled Compaction will fix the problem.", explanation: "Leveled Compaction helps with read performance in general, but it does not eliminate tombstones faster. The tombstones still persist until gc_grace_seconds expires. The root cause is the delete-heavy access pattern." },
+    { text: "Cassandra's read timeout is too low. Increase it to handle the larger partition.", explanation: "Increasing the timeout masks the symptom but does not fix the underlying performance degradation. As tombstones continue to accumulate, even the increased timeout will eventually be exceeded." },
+  ]}
+/>

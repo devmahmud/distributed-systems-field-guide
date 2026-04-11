@@ -21,6 +21,12 @@ flowchart TD
     M -->|"GC files"| GFS
 ```
 
+<ThinkFirst question="BigTable uses a single master server for coordination. How would you prevent this single master from becoming a bottleneck or single point of failure?">
+
+Keep the master off the data path entirely -- it handles only metadata operations (tablet assignment, load balancing, schema changes) while clients communicate directly with tablet servers for reads and writes. This means the master's workload scales with the number of tablets, not the volume of data traffic. For fault tolerance, use Chubby for master election so a new master can take over quickly if the current one fails.
+
+</ThinkFirst>
+
 ## Component overview
 
 | Component | Count | Responsibilities |
@@ -57,3 +63,13 @@ Critically, the master does **not** participate in data reads or writes. Clients
 :::warning
 Tablet servers handle splitting, but the master initiates merging and deletion. If a Tablet server splits a Tablet, it notifies the master after the fact. This asymmetry exists because splitting is a local decision (the Tablet is too big), while merging requires a global view of the key space.
 :::
+
+<Quiz
+  question="What would happen if BigTable allowed tablet servers to merge tablets independently (without the master's involvement), the same way they can split them?"
+  options={[
+    { text: "Performance would improve because merge decisions would be faster without master coordination.", explanation: "Speed is not the issue. Merging requires knowing which adjacent tablets exist and where they live -- information that only the master's global view provides. A tablet server only knows about its own tablets." },
+    { text: "Two tablet servers could independently try to merge overlapping tablet ranges, potentially creating duplicate data or gaps in the key space, because no single node has the global view needed to coordinate merges safely.", correct: true, explanation: "Splitting is safe as a local decision because a tablet server knows its own tablet is too large and can divide it at any boundary. Merging requires a global view: which tablets are adjacent, which servers hold them, and whether those tablets should be combined. Without the master coordinating this, concurrent merge attempts could corrupt the key space mapping." },
+    { text: "There would be no difference because merging is just the reverse of splitting.", explanation: "Splitting and merging have fundamentally different coordination requirements. Splitting divides a local resource (one tablet on one server). Merging combines resources that may live on different servers, requiring global coordination." },
+    { text: "The system would be more fault-tolerant because it wouldn't depend on the master for merges.", explanation: "Removing the master from merge decisions doesn't improve fault tolerance -- it introduces the risk of inconsistent key space mapping. The master's role in merging is about correctness, not just coordination." },
+  ]}
+/>

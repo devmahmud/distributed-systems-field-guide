@@ -5,6 +5,12 @@ sidebar_position: 43
 
 At Google, a single Chubby master has served **90,000+ clients** simultaneously. Since Chubby clients are individual processes (not machines), this number grows fast. How does a 5-node cell handle that load without collapsing?
 
+<ThinkFirst question="A single Chubby master serves 90,000+ clients. Since all reads and writes go through the master for consistency, how would you scale the system without sacrificing strong consistency guarantees?">
+
+Focus on reducing the traffic that reaches the master. Aggressive client caching handles most reads locally. Longer lease durations reduce KeepAlive frequency (the dominant traffic type). Proxy servers can consolidate KeepAlives from many clients into fewer master requests. For extreme cases, partition the namespace across multiple Chubby cells. The key insight: you don't need to scale the master itself -- you need to ensure less traffic reaches it.
+
+</ThinkFirst>
+
 ## Scaling techniques
 
 | Technique | How it reduces load |
@@ -91,3 +97,13 @@ Teams rarely planned for Chubby outages, assuming it would always be up. When Ch
 :::tip[Interview angle]
 The "planned outage" strategy is worth mentioning in system design interviews. Netflix's Chaos Monkey follows the same philosophy: deliberately inject failures so teams build systems that handle them gracefully. If your design depends on a single coordination service, explain how your application degrades gracefully when that service is briefly unavailable.
 :::
+
+<Quiz
+  question="Google's Chubby team intentionally scheduled brief outages to force dependent teams to build resilience. What would likely happen if they stopped doing this?"
+  options={[
+    { text: "System reliability would improve because there would be fewer outages.", explanation: "Planned outages are brief and controlled. Without them, teams would stop building resilience into their applications, making the next unplanned outage (which will inevitably happen) far more catastrophic." },
+    { text: "Teams would gradually stop handling Chubby failures in their code, and the next unplanned Chubby outage would cascade into widespread failures across dependent services -- because untested failure paths tend to accumulate bugs and rot over time.", correct: true, explanation: "This is the core lesson from Google's operational experience. Without regular testing, error handling code paths rot -- they reference outdated APIs, miss new dependencies, or contain logic bugs that are never exercised. Planned outages are a form of continuous testing that ensures failure recovery code actually works when needed." },
+    { text: "Dependent teams would still handle failures correctly because they follow best practices.", explanation: "Best practices are not self-enforcing. Without regular testing against real failures, even well-intentioned error handling code becomes stale and unreliable. Human nature tends toward optimism: teams assume the coordination service will always be available and deprioritize failure handling." },
+    { text: "Only new services would be affected since existing services already handle failures.", explanation: "Existing services' failure handling code can rot over time as the codebase evolves. New dependencies, refactored logic, and updated APIs can all break previously working failure recovery paths without anyone noticing -- until the next real outage." },
+  ]}
+/>

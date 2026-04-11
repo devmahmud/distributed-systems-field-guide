@@ -5,6 +5,12 @@ sidebar_position: 37
 
 Every coordination primitive in Chubby -- locks, leader election tokens, configuration data -- maps onto a file-system abstraction. Understanding how Chubby models files, directories, and handles clarifies why its API is so compact.
 
+<ThinkFirst question="In a distributed coordination service, you need a way for servers to automatically deregister when they crash. How would you design a mechanism that makes a server's registration disappear without requiring explicit cleanup?">
+
+Use ephemeral nodes -- entries that are tied to a client's session. When the client crashes, its session expires, and all ephemeral nodes it created are automatically deleted. This eliminates the need for a separate health-checking or cleanup process. Any other client watching the directory sees the ephemeral node disappear, which serves as an implicit death notification.
+
+</ThinkFirst>
+
 ## File system structure
 
 Chubby's namespace is a tree of **nodes**, where each node is either a file or a directory. Directories contain lists of child nodes.
@@ -73,3 +79,13 @@ Opening a node returns a **handle** (analogous to a Unix file descriptor). Handl
 :::warning
 Handles are tied to sessions. If a client's session expires (e.g., during a prolonged network partition beyond the grace period), all its handles become invalid -- and with them, all locks. Applications must handle this scenario gracefully, typically by re-acquiring locks and re-reading state after session recovery.
 :::
+
+<Quiz
+  question="What would happen if Chubby used permanent nodes instead of ephemeral nodes for tablet server registration in BigTable?"
+  options={[
+    { text: "There would be no difference because the master monitors tablet servers independently.", explanation: "BigTable's master relies on Chubby's server directory to discover live tablet servers. Without ephemeral nodes, crashed tablet servers would remain registered, and the master would continue trying to assign tablets to dead servers." },
+    { text: "Crashed tablet servers would remain registered indefinitely, requiring a separate cleanup mechanism to detect dead servers and delete their registration nodes -- adding operational complexity and delaying failure detection.", correct: true, explanation: "Ephemeral nodes provide automatic deregistration on session expiry, which is far more reliable than any external cleanup process. Without them, you need a separate health-checking system, timeouts, and manual intervention to handle edge cases. Ephemeral nodes collapse all of this into a single mechanism: session dies, node disappears, registration is cleaned up." },
+    { text: "Permanent nodes would be more reliable because they survive network partitions.", explanation: "Surviving network partitions is exactly the wrong behavior for a registration node. If a tablet server is partitioned from Chubby, it should be deregistered so its tablets can be reassigned. A permanent node that persists through partitions would leave stale registrations in the system." },
+    { text: "BigTable would need to use gossip protocol instead of Chubby for server discovery.", explanation: "BigTable's centralized architecture is designed around Chubby. Switching to gossip would require a fundamental redesign of BigTable's coordination model, not just a change in node type." },
+  ]}
+/>

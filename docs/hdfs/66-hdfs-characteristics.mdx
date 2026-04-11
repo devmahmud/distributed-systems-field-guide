@@ -5,6 +5,12 @@ sidebar_position: 66
 
 Every distributed system makes trade-offs. HDFS optimizes for throughput on large files at the cost of latency, small-file efficiency, and POSIX compliance. Understanding these trade-offs tells you when HDFS is the right tool -- and when it is not.
 
+<ThinkFirst question="HDFS optimizes for throughput on large files at the cost of latency and small-file efficiency. Why would storing millions of small files (each a few KB) be problematic in a system where the NameNode keeps all metadata in memory?">
+
+Each file, directory, and block consumes approximately 150 bytes of NameNode RAM regardless of the file's actual size. Millions of small files create the same metadata overhead as millions of large files, but with far less useful data stored. This exhausts the NameNode's memory long before DataNode disk capacity is reached, making the NameNode the scaling bottleneck. The workaround is to combine small files into larger containers like SequenceFiles.
+
+</ThinkFirst>
+
 ## Security and permission
 
 HDFS implements a POSIX-like permissions model:
@@ -39,6 +45,12 @@ Multiple independent NameNodes could generate the same 64-bit BlockID. HDFS solv
 :::tip[Interview angle]
 Federation is the answer to "how does HDFS scale metadata beyond one machine's RAM?" Each NameNode manages a disjoint portion of the namespace, so total metadata capacity scales linearly with the number of NameNodes. This is a horizontal scaling solution for metadata, while the data layer (DataNodes) was already horizontally scalable.
 :::
+
+<ThinkFirst question="3x replication provides simple fault tolerance but uses 3x the storage. If you have petabytes of archival data that is rarely read, is there a more storage-efficient way to provide the same level of fault tolerance? Think about how RAID systems protect against disk failures with less overhead than full mirroring.">
+
+Erasure coding (EC) achieves comparable fault tolerance with roughly 50% storage overhead instead of 200%. Like RAID, it breaks data into fragments, computes parity pieces, and distributes them across nodes. Lost fragments can be reconstructed from the survivors. The trade-off is higher CPU cost for encoding and decoding, which makes EC ideal for cold or archival data but less suitable for frequently accessed hot data.
+
+</ThinkFirst>
 
 ## Erasure coding
 
@@ -82,3 +94,15 @@ When an interviewer asks "what are HDFS's limitations?", lead with the NameNode 
 :::
 
 In short, HDFS excels when storing a moderate number of very large files for batch processing. It struggles with billions of small files, low-latency access, and workloads requiring concurrent or random writes.
+
+<Quiz
+  question="A team wants to use HDFS to store 500 million log files, each 10KB in size. What is the most critical problem they will face?"
+  options={[
+    "DataNodes will run out of disk space because the 128MB block size wastes space on small files",
+    "The NameNode will run out of memory -- each file consumes ~150 bytes of metadata, so 500 million files would require ~75GB of NameNode RAM just for file metadata, far exceeding typical capacity",
+    "Read throughput will be too slow for small files",
+    "Replication factor of 3 is too high for small files"
+  ]}
+  correctIndex={1}
+  explanation="The NameNode stores all metadata in RAM. At 150 bytes per file, 500 million files consume about 75GB of memory -- far more than most NameNodes can handle. The actual data (500M x 10KB = 5TB) is manageable for DataNodes, but the metadata is the bottleneck. The solution is to combine small files into larger containers like SequenceFiles or HAR archives, reducing the file count by orders of magnitude while keeping the same data accessible."
+/>

@@ -5,6 +5,12 @@ sidebar_position: 56
 
 GFS solved Google's storage problem in 2003. But as Google's data and workloads grew by orders of magnitude, the very design choices that made GFS simple started to break. Understanding these failure modes is just as important as understanding the original design -- they reveal the limits of specific architectural tradeoffs.
 
+<ThinkFirst question="As Google grew by orders of magnitude, which GFS design decision do you think broke first -- the single master, the large chunk size, or the relaxed consistency model? Why?">
+
+The **single master** broke first. As the number of files, clients, and metadata operations exploded, the master's CPU became saturated handling all metadata requests, and its memory could no longer hold the entire namespace. The large chunk size and relaxed consistency model created real problems too (hotspots for small files, application complexity for handling inconsistencies), but the single-master bottleneck was the binding constraint that ultimately led Google to build Colossus with distributed metadata.
+
+</ThinkFirst>
+
 ## Problems with the single master
 
 The single master was GFS's most deliberate simplification, and it became its biggest liability at scale:
@@ -39,3 +45,15 @@ The hotspot problem is not unique to GFS. Any system that maps small objects to 
 GFS's limitations are not design flaws -- they are the natural consequences of optimizing for a specific workload at a specific scale. When that workload and scale changed, the design needed to evolve. This is the lifecycle of every distributed system: design for today's constraints, measure where the design breaks, and iterate.
 
 Google's response was not to patch GFS, but to build Colossus -- a ground-up redesign that distributed metadata, supported smaller files, and scaled to exabytes. The lesson for interviews: every design has a shelf life. The mark of a good engineer is knowing **when** the current design will break, not just **how** it works today.
+
+<Quiz
+  question="If you were redesigning GFS to handle 1000x more files (many of them small), which change would have the most impact?"
+  options={[
+    "Increasing the chunk size to 256MB to further reduce metadata per chunk",
+    "Distributing the master's metadata across multiple servers so no single machine is a CPU or memory bottleneck",
+    "Switching from full replication to erasure coding to save storage",
+    "Removing the operation log to speed up metadata writes"
+  ]}
+  correctIndex={1}
+  explanation="The single master's CPU and memory are the binding constraints when file count explodes. Increasing chunk size actually makes the small-file hotspot problem worse. Erasure coding saves storage but does not address metadata scalability. Removing the operation log would sacrifice durability. Distributing metadata across multiple servers -- as Google did with Colossus and HDFS did with Federation -- directly addresses both the CPU bottleneck (parallelizing metadata requests) and the memory ceiling (spreading metadata across machines)."
+/>

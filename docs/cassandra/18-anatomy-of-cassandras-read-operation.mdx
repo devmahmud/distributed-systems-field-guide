@@ -32,6 +32,12 @@ flowchart TD
     Merge --> Client["Return Latest\nto Client"]
 ```
 
+<ThinkFirst question="A Cassandra table might have dozens of SSTables on disk. A read for a single partition key might need to check all of them. What data structure could you use to quickly determine whether an SSTable definitely does NOT contain a given key, without reading the SSTable?">
+
+A Bloom filter -- a probabilistic data structure that can tell you with certainty that a key is NOT in an SSTable (no false negatives) but may occasionally say a key IS present when it is not (false positives). This lets Cassandra skip the vast majority of SSTables during a read, dramatically reducing disk I/O. The small false positive rate means occasional unnecessary lookups, but no incorrect results.
+
+</ThinkFirst>
+
 ## Reading from SSTables
 
 This is where it gets interesting. There can be many SSTables per table, and the data might be in any of them.
@@ -83,6 +89,12 @@ flowchart LR
     KC -. "cache miss" .-> Summary["Index Summary\n(full lookup path)"]
 ```
 
+<ThinkFirst question="Cassandra has three caches: row cache, key cache, and chunk cache. If you had limited memory, which one cache would you keep and why?">
+
+The key cache offers the best trade-off. It stores only the mapping from partition key to SSTable offset (tiny per entry), so it is cheap in memory. It skips the expensive index lookup path, going straight to the SSTable data. The row cache stores entire rows (expensive in memory and invalidated on every write), and the chunk cache helps but is less targeted. Key cache gives the biggest read speedup per byte of memory used.
+
+</ThinkFirst>
+
 ## The complete read workflow
 
 1. **Row cache** → if hit, return immediately
@@ -112,3 +124,13 @@ flowchart TD
 :::tip[Interview angle]
 Cassandra's read path shows how multiple optimization layers stack: Bloom filters eliminate unnecessary disk reads, the key cache skips index lookups, and the row cache bypasses everything. When designing a read-heavy system, describe this layered approach: each layer catches a different class of reads, and only cache misses at every layer hit disk.
 :::
+
+<Quiz
+  question="Your Cassandra table has 50 SSTables due to a high write rate and infrequent compaction. You notice read latency is increasing. Which optimization would have the MOST impact?"
+  options={[
+    { text: "Increase the row cache size to store more complete rows in memory.", explanation: "Row cache helps for frequently accessed hot rows, but with 50 SSTables the fundamental problem is too many files to merge. Row cache also has high memory cost and gets invalidated on writes." },
+    { text: "Trigger compaction to reduce the number of SSTables that reads must merge.", correct: true, explanation: "With 50 SSTables, every read must potentially check all of them, merge results, and reconcile versions. Compaction merges SSTables into fewer files, directly reducing the number of sources each read must consult. This addresses the root cause rather than caching around it." },
+    { text: "Add more nodes to the cluster to distribute the read load.", explanation: "Adding nodes distributes data across more machines but does not reduce the number of SSTables per partition on each node. The per-node read complexity remains the same." },
+    { text: "Switch from QUORUM to ONE consistency level for reads.", explanation: "This reduces the number of replicas contacted but does not change the per-node SSTable merging problem. Each individual replica still has 50 SSTables to check." },
+  ]}
+/>

@@ -5,6 +5,12 @@ sidebar_position: 50
 
 When a client wants to read a file, how does it find the right data across a cluster of hundreds of ChunkServers? The answer involves exactly **one** metadata lookup and then direct data transfer -- the master is touched briefly and then stays out of the way.
 
+<ThinkFirst question="When a client wants to read bytes at a specific offset in a file, what information does it need, and what is the minimum number of network round-trips required?">
+
+The client needs two things: the chunk handle (derived from file name + chunk index, which it can compute locally using the fixed 64MB chunk size) and the locations of ChunkServers holding that chunk. This requires exactly one metadata RPC to the master, followed by one data RPC to the closest ChunkServer. With metadata caching, subsequent reads of the same chunk skip the master entirely, reducing it to a single round-trip.
+
+</ThinkFirst>
+
 ## Step-by-step read flow
 
 | Step | Actor | Action |
@@ -44,3 +50,15 @@ The GFS read path is a textbook example of **separating control flow from data f
 :::warning
 The read path has no strong consistency guarantee. A client could read from a replica that is slightly stale (if it missed a recent mutation and the client has a cached location). For GFS's append-heavy workloads, this typically means the client sees a premature end-of-chunk rather than corrupted data -- but applications must tolerate this.
 :::
+
+<Quiz
+  question="What would happen if the GFS client did NOT cache chunk location metadata and instead asked the master for every read?"
+  options={[
+    "Reads would be more consistent because the client always gets the latest replica locations",
+    "The master would become a severe bottleneck under heavy read workloads, since every data read would require a metadata RPC to the master first",
+    "ChunkServers would receive fewer read requests",
+    "The system would be simpler because there is no cache invalidation logic"
+  ]}
+  correctIndex={1}
+  explanation="Metadata caching is critical to keeping the master off the hot path. Without it, every read operation would require a round-trip to the master before any data transfer could begin. In a cluster serving thousands of concurrent reads, the master would be overwhelmed by metadata RPCs. The trade-off is that cached locations can become stale, but GFS accepts this because stale metadata leads to premature end-of-chunk (not corrupted data) in its append-heavy workloads."
+/>

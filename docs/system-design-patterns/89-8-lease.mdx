@@ -7,6 +7,12 @@ A client acquires a lock on a resource. Then it crashes. The lock is never relea
 
 This is one of the oldest problems in distributed systems. Locks are essential for coordination, but they're dangerous because they assume the lock holder will always be around to release them.
 
+<ThinkFirst question="A client acquires a distributed lock and then crashes. The lock is never released. How would you design a lock mechanism that automatically handles this failure without requiring manual intervention?">
+
+Add an expiration time to the lock -- making it a lease. The client must periodically renew the lease before it expires. If the client crashes, the lease automatically expires after the timeout, and the resource becomes available. This converts an indefinite liveness problem (waiting for a dead client to release) into a bounded wait (the lease duration).
+
+</ThinkFirst>
+
 ## Background
 
 In distributed systems, clients frequently need exclusive access to a resource -- a file, a configuration entry, a piece of shared state. The natural solution is a **distributed lock**: acquire the lock, do your work, release it.
@@ -67,3 +73,13 @@ HDFS uses leases for write access to files. A client writing to a file holds a "
 :::tip[Interview angle]
 Leases come up whenever you need to answer "How do you prevent a failed node from holding a resource forever?" The answer: time-bound all resource grants. This applies to leader election (the leader's authority is a lease), cache coherence (cached data has a TTL), and lock management. Leases are the distributed systems equivalent of a dead man's switch.
 :::
+
+<Quiz
+  question="You set a lease duration of 5 seconds. A client holding the lease experiences a 7-second GC pause. What happens?"
+  options={[
+    { text: "The lease is preserved because the client process is still alive.", explanation: "Leases are tracked by the server, not the client process. The server's timer keeps running during the client's GC pause. After 5 seconds without renewal, the server considers the lease expired regardless of the client's actual state." },
+    { text: "The lease expires during the GC pause, potentially allowing another client to acquire it. When the original client resumes, it may still believe it holds the lease and issue conflicting operations -- unless fencing (sequencers or generation numbers) is used to reject its stale requests.", correct: true, explanation: "This is the classic false expiry problem. The client is alive but paused, unable to renew. The lease expires, another client acquires it. When the original client resumes from GC, it has no way to know the lease expired unless it checks. Without fencing, both clients may operate on the shared resource simultaneously. This is why leases should always be combined with fencing tokens." },
+    { text: "The server would detect the GC pause and automatically extend the lease.", explanation: "The server has no way to distinguish a GC pause from a crash or network partition. It can only observe that no renewal arrived before the deadline. Automatically extending leases would defeat their purpose -- preventing dead clients from holding resources." },
+    { text: "The 5-second lease is too short and should never be used.", explanation: "There is no universally correct lease duration. Shorter leases mean faster recovery from real failures but higher risk of false expiry during pauses. The right duration depends on the application's tolerance for false expiry versus stale resource holding." },
+  ]}
+/>

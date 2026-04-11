@@ -5,6 +5,12 @@ sidebar_position: 95
 
 You read a file from a remote server. It arrives intact -- or does it? Bits can flip in memory, on disk, or in transit. A single corrupted byte in a database record can cascade into application-level bugs that are incredibly hard to diagnose. How do you know the data you received is the data that was sent?
 
+<ThinkFirst question="Data corruption can happen silently -- bit rot on disk, flipped bits in memory, corrupted packets in transit. The system doesn't crash; it just returns wrong data. How would you detect this before it causes application-level damage?">
+
+Compute a fixed-size fingerprint (checksum) of the data at write time and store it alongside the data. At read time, recompute the checksum and compare. If they don't match, the data is corrupt. The key insight is that checksums detect corruption but cannot fix it -- you need replication for recovery. Together, checksums tell you which copy is bad, and replication gives you a good copy to fall back on.
+
+</ThinkFirst>
+
 ## Background
 
 In a distributed system, data moves constantly -- between disks, across networks, through memory. At every step, corruption is possible:
@@ -61,3 +67,13 @@ Chubby stores checksums with each file to verify integrity of the small metadata
 :::tip[Interview angle]
 Checksums are the answer to any interview question about "How do you ensure data integrity?" The key insight to show: checksums alone detect corruption, but you need **replication** to recover from it. The two patterns work together -- checksums tell you *which* copy is bad, replication gives you a good copy to fall back on.
 :::
+
+<Quiz
+  question="A distributed storage system uses per-file checksums but not per-block checksums. A file is 1 GB. The per-file checksum fails. What problem does this create for repair?"
+  options={[
+    { text: "No problem -- just re-download the entire 1 GB file from a healthy replica.", explanation: "While this works for correctness, it's extremely wasteful. If only a few bytes are corrupted in a 1 GB file, transferring the entire file wastes network bandwidth and takes much longer than necessary." },
+    { text: "You know the file is corrupt but not where -- you must transfer the entire 1 GB from a healthy replica instead of just the corrupted blocks, wasting bandwidth and time that per-block checksums would avoid by pinpointing the exact location of corruption.", correct: true, explanation: "Per-block checksums (like GFS's per-64KB checksums) let you identify exactly which blocks are corrupt and transfer only those blocks. With only a per-file checksum, a single corrupted byte means transferring the entire file. At scale, this difference is massive -- per-block checksums enable surgical repair instead of wholesale replacement." },
+    { text: "The per-file checksum is sufficient because corruption usually affects the entire file.", explanation: "Corruption is typically localized -- a few bad sectors, a single flipped bit, or a partially written block. Whole-file corruption is rare and usually indicates catastrophic hardware failure. Per-block checksums match the granularity of typical corruption events." },
+    { text: "Per-block checksums would use too much storage to be practical.", explanation: "A 32-bit CRC checksum per 64 KB block adds only 0.006% storage overhead. For a 1 GB file, that's about 64 KB of checksums -- negligible compared to the bandwidth savings during repair." },
+  ]}
+/>

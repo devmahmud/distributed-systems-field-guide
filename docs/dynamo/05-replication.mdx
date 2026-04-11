@@ -5,6 +5,12 @@ sidebar_position: 5
 
 Dynamo stores your data on one node. That node dies. Is the data gone? Obviously not -- Dynamo replicates everything. But *how* it replicates, and what it does when replicas are down, is where the interesting design decisions live.
 
+<ThinkFirst question="Dynamo needs to replicate data across multiple nodes for fault tolerance. Should the coordinator wait for ALL replicas to confirm before acknowledging the write to the client? What are the trade-offs?">
+
+If the coordinator waits for all replicas, you get strong consistency but sacrifice availability and latency. Any single slow or failed replica would block the entire write. Dynamo chooses the opposite: it replicates asynchronously (optimistic replication), acknowledging the write before all replicas confirm. This means replicas may temporarily diverge, but writes are fast and never blocked by slow nodes. The trade-off is eventual consistency -- replicas will converge, but clients may briefly see stale data.
+
+</ThinkFirst>
+
 ## Optimistic replication
 
 Dynamo replicates each data item on **N nodes** (where N is the configurable replication factor). Here's the process:
@@ -41,6 +47,12 @@ The replication factor (N) is the number of nodes that store copies of each data
 For each key, Dynamo maintains a **preference list** -- the ordered list of nodes that should store replicas of that key. The preference list is determined by the consistent hashing ring, but with an important detail: **it skips virtual nodes that map to the same physical node**. This ensures replicas actually land on different physical machines.
 
 Every node in Dynamo can independently compute the preference list for any key (since every node has a copy of the ring topology via [gossip](/docs/system-design-patterns/91-10-gossip-protocol)). This means any node can coordinate any request -- no central routing needed.
+
+<ThinkFirst question="The preference list determines which N nodes store replicas of a key. But with virtual nodes, consecutive positions on the ring might map to the same physical node. Why is this a problem, and how should the preference list handle it?">
+
+If two consecutive virtual nodes on the ring belong to the same physical machine, placing replicas on both would mean two "copies" on the same server -- defeating the purpose of replication. If that machine fails, you lose two replicas at once. The preference list must skip virtual nodes that map to the same physical node, ensuring that the N replicas land on N distinct physical machines for true fault tolerance.
+
+</ThinkFirst>
 
 ## Sloppy quorum: handling temporary failures
 
@@ -88,6 +100,16 @@ In the extreme case, **even if only a single Dynamo node is alive**, it will sti
 :::warning[The cost of sloppy quorum]
 Because sloppy quorum allows writes to go to non-designated nodes, two concurrent writes to the same key can be accepted by **non-overlapping** sets of nodes. This means the R + W > N consistency guarantee doesn't strictly hold. Multiple conflicting versions of the same data can coexist. Dynamo handles this using [vector clocks](/docs/dynamo/vector-clocks-and-conflicting-data).
 :::
+
+<Quiz
+  question="With N=3, W=2, and R=2 in a sloppy quorum setup, Server 1 and Server 2 are both down. A write for a key whose preference list is [Server 1, Server 2, Server 3] arrives. What happens?"
+  options={[
+    { text: "The write fails because W=2 requires at least 2 of the 3 designated replicas to be available", explanation: "This would be true with a strict quorum, but Dynamo uses a sloppy quorum. The write does not need to go to the designated replicas specifically — it goes to the first N healthy nodes from the extended preference list." },
+    { text: "The write succeeds: Server 3, Server 4, and Server 5 accept it (sloppy quorum), with hints stored for Server 1 and Server 2", correct: true, explanation: "With sloppy quorum, Dynamo routes the write to the next healthy nodes on the ring. Server 3 is still up from the original list, and Servers 4 and 5 step in for the downed nodes. Servers 4 and 5 store hints so the data can be forwarded to Servers 1 and 2 when they recover. The write succeeds as long as W healthy nodes (2 in this case) acknowledge it." },
+    { text: "The write is queued until Server 1 or Server 2 recovers", explanation: "Dynamo never queues writes waiting for specific nodes. Its core design principle is 'always writeable' — writes are served immediately by whatever healthy nodes are available through the sloppy quorum mechanism." },
+    { text: "The write goes only to Server 3 and succeeds because at least one replica is available", explanation: "Even with sloppy quorum, Dynamo still needs W=2 nodes to acknowledge the write. Server 3 alone is not enough. The system recruits additional healthy nodes (Server 4, Server 5) from the ring to meet the W requirement." },
+  ]}
+/>
 
 :::tip[Interview angle]
 The key question: "What happens when a replica is down during a write?" In most systems, this means reduced durability or a failed write. Dynamo's answer -- sloppy quorum + hinted handoff -- lets it always accept writes. The trade-off is clear: potential inconsistency (conflicting versions) in exchange for guaranteed availability. Always mention both the benefit and the cost.

@@ -27,6 +27,12 @@ flowchart LR
 
 The scheme described in the above diagram solves the problem of finding a server for storing/retrieving the data. But when we add or remove a server, we have to remap all the keys and move the data based on the new server count, which will be a complete mess!
 
+<ThinkFirst question="If you use simple modulo-based hashing (key % N) to assign data to N servers, what happens when you add or remove a server?">
+
+With modulo hashing, almost every key changes its assigned server when N changes. For example, if you go from 4 to 5 servers, a key that hashed to 14 would move from server 14%4=2 to server 14%5=4. In practice, about (N-1)/N of all keys need to be remapped and moved -- that is nearly all of them. For a production system with billions of keys, this means a massive data migration just to add one server, which is completely impractical.
+
+</ThinkFirst>
+
 Dynamo uses **consistent hashing** to solve these problems. The consistent hashing algorithm helps Dynamo map rows to physical nodes and also ensures that **only a small set of keys move when servers are added or removed**.
 
 ## Consistent hashing: Dynamo's data distribution
@@ -104,6 +110,12 @@ In a distributed system, any server responsible for a huge partition of data can
 
 :::
 
+<ThinkFirst question="With basic consistent hashing (one token per node), each node owns one contiguous range. What problems can arise from this approach when the cluster changes?">
+
+Three main problems emerge. First, if data is not uniformly distributed across the hash space, some nodes get far more data than others (hotspots). Second, when a node leaves, its entire range transfers to just one neighbor, putting enormous pressure on that single node. Third, when rebuilding a failed node, only its immediate replica neighbors can provide data, creating a bottleneck. All of these stem from each node owning a single large, contiguous range.
+
+</ThinkFirst>
+
 To handle these issues, Dynamo introduced a new scheme for distributing the tokens to physical nodes. Instead of assigning a single token to a node, the hash range is divided into multiple smaller ranges, and each physical node is assigned multiple of these smaller ranges. Each of these subranges is called a Vnode. With Vnodes, instead of a node being responsible for just one token, it is responsible for many tokens (or subranges).
 
 ```mermaid
@@ -146,3 +158,13 @@ Vnodes give the following advantages:
 1.  Vnodes help **spread the load more evenly** across the physical nodes on the cluster by dividing the hash ranges into smaller subranges. This speeds up the rebalancing process after adding or removing nodes. When a new node is added, it receives many Vnodes from the existing nodes to maintain a balanced cluster. Similarly, when a node needs to be rebuilt, instead of getting data from a fixed number of replicas, many nodes participate in the rebuild process.
 2.  Vnodes make it easier to **maintain a cluster containing heterogeneous machines**. This means, with Vnodes, we can assign a high number of ranges to a powerful server and a lower number of ranges to a less powerful server.
 3.  Since Vnodes help assign smaller ranges to each physical node, the **probability of hotspots is much less** than the basic Consistent Hashing scheme which uses one big range per node.
+
+<Quiz
+  question="You have a 4-node Dynamo cluster using virtual nodes. Node C fails permanently and must be removed. What happens to its data compared to basic consistent hashing (one token per node)?"
+  options={[
+    { text: "In both schemes, all of Node C's data moves to the next single node on the ring", explanation: "This is only true for basic consistent hashing. With virtual nodes, Node C's data is spread across many small ranges interleaved with other nodes, so its data is redistributed to multiple nodes, not just one." },
+    { text: "With Vnodes, Node C's data is redistributed across many nodes because its ranges are scattered around the ring, spreading the load", correct: true, explanation: "Because virtual nodes scatter a physical node's ranges across the ring, when Node C is removed, its many small ranges are absorbed by different neighboring nodes. This distributes the rebalancing load across the cluster instead of overloading a single node, making recovery faster and less disruptive." },
+    { text: "With Vnodes, no data needs to move because the other nodes already have replicas of everything", explanation: "Replicas do exist on other nodes, but the ring still needs to be rebalanced. The ranges that Node C owned must be reassigned to other nodes, and those nodes need to become the new primary owners. Data movement is reduced but not eliminated." },
+    { text: "With Vnodes, the data is lost because virtual nodes don't support rebalancing", explanation: "Virtual nodes fully support rebalancing — in fact, they make it more efficient. Data is replicated across multiple nodes, so nothing is lost when a node is removed. The scattered ranges simply get absorbed by neighboring nodes on the ring." },
+  ]}
+/>

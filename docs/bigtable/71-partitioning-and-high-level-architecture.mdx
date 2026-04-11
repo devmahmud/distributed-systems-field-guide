@@ -5,6 +5,12 @@ sidebar_position: 71
 
 A single BigTable instance can store petabytes of data. How does it break that data into manageable pieces and distribute them across thousands of machines? The answer is **tablets** -- contiguous ranges of rows that serve as the unit of distribution and load balancing.
 
+<ThinkFirst question="You need to split a petabyte-scale table across thousands of machines. Would you use hash-based partitioning (like consistent hashing) or range-based partitioning? What are the trade-offs of each approach?">
+
+Range-based partitioning keeps rows with similar keys on the same partition, enabling efficient range scans -- critical for BigTable's use cases like web indexing where you scan all pages for a domain. However, it risks hotspots if many writes target the same key prefix. Hash-based partitioning distributes writes evenly but makes range scans expensive since adjacent keys land on different nodes.
+
+</ThinkFirst>
+
 ## Table partitioning
 
 A BigTable cluster stores multiple tables, and each table is split into **Tablets** (typically 100--200 MB each).
@@ -73,3 +79,13 @@ flowchart TD
 :::warning
 The master is **not** on the data path. Clients never talk to the master for reads or writes -- they go directly to Tablet servers. The master handles only metadata and coordination. This separation is what prevents the single master from becoming a bottleneck, following the [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) pattern.
 :::
+
+<Quiz
+  question="What would happen if BigTable routed all client read and write requests through the master server instead of directly to tablet servers?"
+  options={[
+    { text: "Consistency would improve because the master could order all operations globally.", explanation: "BigTable already provides single-row atomicity at the tablet server level. Routing through the master adds a bottleneck without improving the consistency guarantees the system actually needs." },
+    { text: "The master would become a throughput bottleneck and single point of failure for all data operations, limiting the system's ability to scale horizontally regardless of how many tablet servers are added.", correct: true, explanation: "This is precisely why BigTable separates the control plane (master) from the data plane (tablet servers). The master's workload scales with the number of tablets (metadata), not with the volume of reads and writes. Putting the master on the data path would negate the benefit of adding more tablet servers." },
+    { text: "Performance would improve because the master has a global view of data placement.", explanation: "Clients cache tablet locations and communicate directly with tablet servers. Adding the master as an intermediary adds latency to every request without providing useful information that the client doesn't already have." },
+    { text: "There would be no difference because the master is already involved in every operation.", explanation: "The master is explicitly not on the data path. It handles only tablet assignment, load balancing, and schema operations. Data reads and writes go directly from clients to tablet servers." },
+  ]}
+/>

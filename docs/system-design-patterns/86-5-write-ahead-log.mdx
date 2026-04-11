@@ -5,6 +5,12 @@ sidebar_position: 86
 
 Your database is halfway through writing a record when the power goes out. When the machine restarts, what state is the data in? Was the write applied completely, partially, or not at all? Without some form of recovery mechanism, you have no way to know.
 
+<ThinkFirst question="Your database writes data to an in-memory structure for speed, then periodically flushes to disk. The machine crashes between flushes. How would you ensure no acknowledged writes are lost?">
+
+Before modifying the in-memory structure, append the modification to a sequential, append-only log file on disk. Since sequential disk writes are fast, this adds minimal latency. If the system crashes, replay the log on restart to recover all acknowledged writes. The log is the source of truth; the in-memory structure is just a fast cache that can always be rebuilt.
+
+</ThinkFirst>
+
 ## Background
 
 Machines crash. Disks fail. Power gets cut. In any system that modifies data, you need a way to recover from mid-operation failures. The core challenge: how do you ensure that either a modification is fully applied, or it can be fully redone from scratch?
@@ -66,3 +72,13 @@ The [HDFS NameNode](/docs/hdfs/hadoop-distributed-file-system-introduction) writ
 :::tip[Interview angle]
 WAL is the answer to any interview question about "How do you ensure durability?" or "How do you recover from crashes?" The key points: (1) write to the log *before* acknowledging the client, (2) sequential I/O makes it fast, (3) replay the log on recovery. Nearly every database and distributed system uses this pattern -- it's as fundamental as it gets.
 :::
+
+<Quiz
+  question="A system uses a WAL but writes to the in-memory data structure BEFORE appending to the WAL (reversing the standard order). What failure scenario does this create?"
+  options={[
+    { text: "No issue -- the in-memory write is faster, and the WAL write follows immediately.", explanation: "If the system crashes after the in-memory write but before the WAL append, the client may have read the updated in-memory state (or other operations may depend on it), but the WAL has no record of the change. On recovery, the system restores to a state that is missing the modification." },
+    { text: "Reads could return data that will not survive a crash, because the in-memory state includes a modification that has not yet been durably recorded in the WAL -- violating the durability guarantee.", correct: true, explanation: "The whole point of 'write-ahead' is that the log is written ahead of (before) the data. If the data is updated first, there is a window where the in-memory state is newer than the log. A crash during this window means the modification is lost on recovery, but clients or dependent operations may have already acted on the updated state." },
+    { text: "Write performance would improve because in-memory writes are faster than disk writes.", explanation: "The total work is the same (one in-memory write + one disk write). The order does not affect throughput. What changes is the durability guarantee: writing to the log first ensures that acknowledged modifications survive crashes." },
+    { text: "The WAL would contain duplicate entries.", explanation: "The order of writes does not cause duplicates. Duplicates would only occur if the same modification is appended to the log multiple times, which is an unrelated issue." },
+  ]}
+/>

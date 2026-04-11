@@ -5,6 +5,12 @@ sidebar_position: 8
 
 [Vector clocks](/docs/dynamo/vector-clocks-and-conflicting-data) resolve conflicts during reads. [Read repair](/docs/system-design-patterns/100-19-read-repair) fixes stale replicas when they're accessed. But what about data that's rarely read, or replicas that fell far behind during a long outage? You need a background process that proactively detects and repairs divergence between replicas.
 
+<ThinkFirst question="Hinted handoff catches writes missed during short outages, and read repair fixes stale data when it is accessed. What kind of data inconsistency can still slip through both of these mechanisms?">
+
+Both mechanisms have blind spots. Hinted handoff hints can expire if a node is down too long, meaning some writes are permanently missed. Read repair only triggers when a key is actually read — data that is rarely or never accessed will stay stale indefinitely. This means there is a category of divergence that neither mechanism covers: rarely-read data on a replica that was down for an extended period. You need a background process that proactively compares replicas and repairs differences regardless of access patterns.
+
+</ThinkFirst>
+
 ## The problem
 
 A replica might miss writes because:
@@ -13,6 +19,12 @@ A replica might miss writes because:
 - Read repair hasn't triggered because the key is rarely accessed
 
 You need to compare two replicas and find exactly which records differ. The naive approach -- send all data from one replica to another for comparison -- is far too expensive for millions of keys.
+
+<ThinkFirst question="You need to compare two replicas that each store millions of keys to find the handful that differ. Sending all the data from one replica to the other for comparison would be too expensive. How could you minimize the data transferred?">
+
+The key insight is to use a hierarchical hash structure. Hash small groups of keys, then hash those hashes together, building a tree up to a single root hash. Two replicas can start by comparing just their root hashes — if they match, the replicas are identical and no data transfer is needed. If they differ, traverse down the tree, comparing child hashes to narrow down exactly which subtrees (and ultimately which keys) differ. This way, you transfer only a few kilobytes of hashes to find differences among millions of keys.
+
+</ThinkFirst>
 
 ## Merkle trees: efficient comparison
 
@@ -74,6 +86,16 @@ Merkle trees are the third and final layer in Dynamo's anti-entropy stack:
 | 3 | **Merkle Trees** | All remaining divergence | Background, periodic |
 
 Together, these ensure that replicas converge even under prolonged failures and for rarely-accessed data.
+
+<Quiz
+  question="A Dynamo cluster uses virtual nodes, and a new node joins the ring, changing the key ranges owned by several nodes. What impact does this have on Merkle trees?"
+  options={[
+    { text: "No impact — Merkle trees are independent of key range assignments", explanation: "Merkle trees are built per key range. When key ranges change due to a node joining, the existing Merkle trees no longer correspond to the new ranges and must be recalculated. This is one of the known disadvantages of using Merkle trees in a dynamic cluster." },
+    { text: "The Merkle trees for affected key ranges must be completely recalculated, which is expensive", correct: true, explanation: "Each Merkle tree covers a specific key range. When a node joins and key ranges are reassigned, the affected trees become invalid because they were built over a different set of keys. Rebuilding a Merkle tree requires reading all the data in the new range and recomputing every hash from the leaves up — a CPU and I/O intensive operation that is one of the main trade-offs of this approach." },
+    { text: "Only the root hash needs to be updated since the tree structure stays the same", explanation: "The tree structure is determined by the keys in the range. When the range changes, different keys are included, which means the entire tree must be rebuilt from the leaves up — not just the root. A simple root update would not reflect the actual data in the new range." },
+    { text: "Merkle trees are recalculated incrementally by adding or removing individual leaf nodes", explanation: "While incremental updates are theoretically possible for small changes within a range, a range reassignment means the tree covers an entirely different set of keys. You cannot incrementally adapt a tree built for keys 1-50 to now cover keys 1-35 — it must be rebuilt from scratch." },
+  ]}
+/>
 
 :::tip[Interview angle]
 If asked "How does Dynamo handle a replica that's been down for a long time?", walk through all three layers: hinted handoff catches short-term failures, read repair fixes hot data on access, and Merkle trees sweep up everything else in the background. This shows you understand the complete anti-entropy strategy, not just one piece.

@@ -5,6 +5,12 @@ sidebar_position: 53
 
 Every distributed storage system must answer: what guarantees do clients get about the data they read? GFS's answer is deliberately **relaxed** -- it trades strong consistency for simplicity and throughput, pushing edge-case handling to applications.
 
+<ThinkFirst question="Given that GFS prioritizes throughput and supports concurrent appends, would you expect it to offer strong or relaxed consistency for data mutations? Why?">
+
+You would expect **relaxed consistency**. Strong consistency requires that all replicas agree on every mutation before acknowledging it, which means blocking or rolling back on partial failures -- directly reducing throughput and availability. Since GFS prioritizes high write throughput for concurrent appends across thousands of clients, it deliberately weakens consistency guarantees, accepting that replicas may diverge and pushing deduplication and validation to the application layer.
+
+</ThinkFirst>
+
 ## GFS consistency model
 
 ### Metadata consistency
@@ -57,3 +63,15 @@ This copy-on-write scheme means snapshots of multi-terabyte directory trees comp
 :::tip[Interview angle]
 Copy-on-write snapshots appear across many systems: Linux `fork()`, ZFS snapshots, Docker image layers, and database MVCC. If asked about efficient snapshots in an interview, explain the three-step pattern: (1) share the original data, (2) track references, (3) copy only on mutation. GFS adds the lease-revocation step to prevent writes during snapshot creation.
 :::
+
+<Quiz
+  question="If GFS enforced strong consistency (all replicas byte-wise identical at all times) for data mutations, what would be the primary cost?"
+  options={[
+    "The master would need more memory to track consistency state",
+    "The system would need to roll back or block writes on partial failures, significantly reducing write throughput and availability",
+    "Clients would need to read from all replicas and compare results",
+    "Chunk size would need to be reduced to minimize the window of inconsistency"
+  ]}
+  correctIndex={1}
+  explanation="Strong consistency requires that either all replicas accept a mutation or none do. When a write succeeds on the primary but fails on a secondary, the system must either roll back the primary (wasting work) or block until the secondary recovers (reducing availability). GFS's relaxed model allows the primary to keep serving even when secondaries fail, maximizing throughput and availability at the cost of occasionally inconsistent replicas that applications must handle."
+/>

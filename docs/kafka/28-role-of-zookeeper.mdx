@@ -5,6 +5,12 @@ sidebar_position: 28
 
 Kafka brokers are **stateless** -- they rely on ZooKeeper (a distributed coordination service, similar to [Chubby](/docs/chubby/chubby-introduction)) for all cluster metadata and coordination.
 
+<ThinkFirst question="Kafka brokers are described as &quot;stateless.&quot; But someone needs to know which brokers are alive, which broker leads each partition, and where consumer offsets are. If the brokers themselves do not store this coordination state, what kind of external system would you need, and what properties should it have?">
+
+You need a distributed coordination service that is highly available, consistent, and optimized for reads -- since metadata is read far more often than written. ZooKeeper fills this role for Kafka, storing broker registries, topic configurations, partition leadership, and consumer offsets in a replicated, fault-tolerant manner.
+
+</ThinkFirst>
+
 ## What ZooKeeper stores for Kafka
 
 | Metadata | Purpose |
@@ -47,6 +53,12 @@ sequenceDiagram
     L-->>P: Ack
 ```
 
+<ThinkFirst question="If ZooKeeper goes down temporarily, should Kafka stop accepting reads and writes entirely? Or could it continue operating with stale metadata? What are the risks of each approach?">
+
+Kafka continues operating with its last-known state when ZooKeeper is temporarily unavailable, so existing reads and writes keep working. The risk is that no new leader elections, topic creation, or rebalancing can occur during the outage -- but this is a better trade-off than halting the entire cluster for a transient coordination failure.
+
+</ThinkFirst>
+
 ## Fault tolerance
 
 ZooKeeper replicates its data across its own cluster, so a Kafka broker failure (or ZooKeeper node failure) doesn't lose any cluster state. If ZooKeeper temporarily goes down, Kafka continues operating with its last-known state. When ZooKeeper recovers, the full state is restored.
@@ -56,3 +68,15 @@ ZooKeeper is also responsible for **triggering partition leader election** when 
 :::info[KRaft: ZooKeeper's replacement]
 Apache Kafka is moving away from ZooKeeper with **KRaft mode** (Kafka Raft). In KRaft, a subset of Kafka brokers acts as the coordination layer using the Raft consensus protocol, eliminating the external ZooKeeper dependency. The metadata and coordination concepts remain the same -- only the implementation changes.
 :::
+
+<Quiz
+  question="What would happen if ZooKeeper permanently lost its data (broker registry, partition leaders, topic configs) and could not recover?"
+  options={[
+    "Kafka would continue normally since brokers cache all metadata locally.",
+    "Producers and consumers would continue with existing connections, but no new topic creation, no partition leader elections, and no failover would be possible -- the cluster would be frozen and unable to recover from any broker failure.",
+    "Kafka would automatically rebuild all metadata from the brokers' local state.",
+    "Only consumer offset tracking would be affected; everything else would work fine."
+  ]}
+  correct={1}
+  explanation="Existing producer and consumer connections to known partition leaders would continue working temporarily. However, without ZooKeeper, the cluster loses its coordination layer: no new leaders can be elected if a broker fails, no new topics can be created, and no rebalancing can occur. The cluster is effectively frozen in its current state and cannot adapt to any change. This is why ZooKeeper itself runs as a replicated cluster -- and why KRaft mode internalizes this coordination to reduce the external dependency risk."
+/>

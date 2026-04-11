@@ -5,6 +5,12 @@ sidebar_position: 27
 
 Let's trace the end-to-end flow of messages through Kafka in both messaging models.
 
+<ThinkFirst question="In many messaging systems, the broker pushes messages to consumers. What are the trade-offs of a push model vs. a pull model? Consider what happens when a consumer is slow or temporarily unavailable.">
+
+In a push model, the broker controls the sending rate, which can overwhelm slow consumers and requires complex backpressure mechanisms. Kafka uses a pull model instead: consumers poll for messages at their own pace, so a slow consumer simply has more messages waiting in the log without affecting other consumers or the broker.
+
+</ThinkFirst>
+
 ## Pub-sub workflow
 
 1. Producer publishes a message to a topic
@@ -19,6 +25,12 @@ Let's trace the end-to-end flow of messages through Kafka in both messaging mode
 **Key detail:** Consumers **pull** messages from Kafka (Kafka doesn't push). This lets each consumer control its own pace. If a consumer falls behind, it simply has more messages waiting; Kafka doesn't slow down other consumers.
 
 **Replay capability:** Since offsets are just numbers, a consumer can rewind to any offset and re-process old messages. This is useful for recomputing derived data, debugging, or recovering from processing errors.
+
+<ThinkFirst question="When multiple consumers share a group ID, Kafka must decide which consumer gets which partition. What should happen when a new consumer joins or an existing one crashes? What challenges does this rebalancing introduce?">
+
+Kafka automatically rebalances by redistributing partitions among the remaining consumers in the group. When a consumer joins, some partitions are reassigned to it; when one crashes, its partitions are redistributed to survivors. Excess consumers beyond the partition count sit idle as standbys, ready to take over during the next rebalance.
+
+</ThinkFirst>
 
 ## Consumer group workflow
 
@@ -35,3 +47,15 @@ The same flow, but with work distribution:
 :::tip[Queue vs. pub-sub decision point]
 Same topic, same group ID → **queue** (messages distributed). Same topic, different group IDs → **pub-sub** (messages broadcast to each group). This is the only configuration difference between the two models.
 :::
+
+<Quiz
+  question="Kafka uses a pull model where consumers poll for messages. What would happen if Kafka used a push model instead, where the broker sends messages to consumers as they arrive?"
+  options={[
+    "Nothing would change -- push and pull are functionally equivalent.",
+    "Slow consumers would be overwhelmed because the broker controls the sending rate, potentially causing message loss or requiring complex backpressure mechanisms.",
+    "Push would be strictly better because consumers would receive messages with lower latency.",
+    "The broker would use less CPU because it would not need to handle poll requests."
+  ]}
+  correct={1}
+  explanation="In a push model, the broker must decide the sending rate. If a consumer is slow (due to processing load, GC pauses, or network issues), pushed messages pile up and overwhelm it. The broker would need complex backpressure logic to handle each consumer's pace individually. Kafka's pull model elegantly avoids this: each consumer controls its own consumption rate, and if it falls behind, messages simply wait in the log. The trade-off is slightly higher latency (polling interval), which Kafka mitigates with long-polling."
+/>

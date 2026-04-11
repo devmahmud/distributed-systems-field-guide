@@ -19,6 +19,12 @@ flowchart TD
     P2 --> B3[Broker 3]
 ```
 
+<ThinkFirst question="If a topic is just one big log on one broker, what limits its throughput and storage? How would you break it up so that multiple brokers can share the load and multiple consumers can read in parallel?">
+
+A single log on one broker is limited by that broker's disk I/O, network bandwidth, and storage capacity. The solution is partitioning: split the topic into multiple partitions distributed across brokers, so each broker handles a fraction of the data and multiple consumers can read different partitions in parallel.
+
+</ThinkFirst>
+
 Key properties of partitions:
 
 | Property | Detail |
@@ -74,6 +80,12 @@ ZooKeeper (or KRaft) stores the leader location for each partition. Producers an
 
 An **ISR** is a replica that has fully caught up with the leader. Only ISRs are eligible to become the new leader during failover. The ISR set is dynamic -- a slow follower drops out, and rejoins when it catches up.
 
+<ThinkFirst question="Imagine a consumer reads the very latest message from the leader, but the leader crashes before that message is replicated to any follower. The new leader does not have that message. What consistency problem does this create, and how might you prevent it?">
+
+This creates a non-repeatable read: the consumer saw data that no longer exists in the system after failover. Kafka prevents this with the high-water mark -- consumers can only read up to the highest offset that has been replicated to all in-sync replicas (ISRs), ensuring every message a consumer sees will survive a leader failure.
+
+</ThinkFirst>
+
 ## High-water mark
 
 How does Kafka prevent consumers from reading data that might disappear if the leader crashes? With the [High-Water Mark](/docs/system-design-patterns/88-7-high-water-mark) pattern.
@@ -102,3 +114,15 @@ flowchart LR
 :::tip[Interview angle]
 Kafka's partitioning model is the answer to "How do you scale a messaging system?" More partitions = more parallelism. Replication with ISR = fault tolerance. High-water mark = consistency guarantee. Walk through all three layers to show you understand the complete picture.
 :::
+
+<Quiz
+  question="A topic has 3 partitions, each with a replication factor of 3 (1 leader + 2 followers). One follower for Partition 0 falls behind and is removed from the ISR. What happens to the high-water mark for Partition 0?"
+  options={[
+    "The high-water mark stays the same because it only requires a majority of replicas.",
+    "The high-water mark may advance further because the slow follower is no longer holding it back -- the HWM only tracks ISR members.",
+    "The high-water mark resets to zero because the ISR changed.",
+    "Producers can no longer write to Partition 0 until the follower catches up."
+  ]}
+  correct={1}
+  explanation="The high-water mark is the highest offset replicated to all current ISR members. When a slow follower is removed from the ISR, it is no longer considered -- so the remaining ISR members (which are caught up) allow the high-water mark to advance. This is a deliberate trade-off: Kafka prioritizes availability and throughput over waiting for slow replicas, at the cost of reduced redundancy until the follower rejoins."
+/>

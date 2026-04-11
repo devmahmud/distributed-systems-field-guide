@@ -5,6 +5,12 @@ sidebar_position: 59
 
 How do you store a 10TB file on commodity machines with 1TB disks? You split it into fixed-size blocks, scatter those blocks across a cluster, and keep a single node responsible for tracking where everything lives. That is HDFS in one sentence.
 
+<ThinkFirst question="HDFS was inspired by GFS. If you were building an open-source version of GFS, what would you keep the same and what might you simplify? Think about the concurrency model -- do most Hadoop workloads need concurrent writers to the same file?">
+
+HDFS keeps GFS's core architecture (single metadata server, chunked storage on worker nodes, pipelined replication) but drops concurrent writers and random writes entirely. Most Hadoop workloads follow a write-once, read-many pattern (MapReduce output files), so the complexity of GFS's relaxed consistency model and lease-based mutation ordering is unnecessary. This simplification gives HDFS strong consistency with a much simpler design.
+
+</ThinkFirst>
+
 ## HDFS architecture
 
 Every file in HDFS is split into fixed-size **blocks** (128MB by default, configurable per file). The system stores two things for each file: the **actual data** (blocks on DataNodes) and the **metadata** (block locations, file size, replication info on the NameNode).
@@ -60,6 +66,12 @@ When asked "how would you design a distributed file system," start with this arc
 The NameNode holds all metadata in memory. Every file, directory, and block consumes approximately 150 bytes. At billions of small files, the NameNode runs out of RAM -- this is a fundamental scalability ceiling, not a bug.
 :::
 
+<ThinkFirst question="HDFS uses 128MB blocks (double GFS's 64MB chunks). Both systems also use a single metadata server. Knowing what you've learned about GFS's limitations, what problems do you expect HDFS to share with GFS, and which ones might it avoid by making different design choices?">
+
+HDFS shares GFS's single-master bottleneck: the NameNode holds all metadata in memory, capping the total number of files the system can manage. However, HDFS avoids GFS's consistency complexity by using a write-once, read-many model with no concurrent writers, which eliminates the need for relaxed consistency semantics and primary/secondary lease management. The larger 128MB block size further reduces metadata overhead per file.
+
+</ThinkFirst>
+
 ## Comparison between GFS and HDFS
 
 HDFS's architecture mirrors [GFS](/docs/gfs/google-file-system-introduction) closely, but the terminology and some design choices differ:
@@ -86,3 +98,15 @@ HDFS's architecture mirrors [GFS](/docs/gfs/google-file-system-introduction) clo
 | Default Replication  | User configurable                                                                          | 3 by default, configurable                                                    |
 | Namespace            | Hierarchical directory structure                                                           | Hierarchical directory structure. Supports S3 and Cloud Store                 |
 | Database Using It    | Bigtable                                                                                   | HBase                                                                         |
+
+<Quiz
+  question="HDFS uses a write-once, read-many model while GFS supports concurrent writers. What would happen if HDFS allowed multiple concurrent writers to the same file?"
+  options={[
+    "Write throughput would increase because more clients can write simultaneously",
+    "HDFS would need a much more complex consistency model (like GFS's relaxed consistency), lease management for primaries and secondaries, and applications would need to handle duplicate and inconsistent records",
+    "The NameNode would become a bottleneck because it would need to coordinate all writers",
+    "DataNodes would need more disk space to store conflicting writes"
+  ]}
+  correctIndex={1}
+  explanation="HDFS achieves strong consistency precisely because it forbids concurrent writers. A single writer means no write conflicts, no need for mutation ordering via leases and primary replicas, and no risk of inconsistent chunk regions. Adding concurrent writers would require GFS-style lease management, serial numbering of mutations, and a relaxed consistency model where replicas may not be byte-wise identical -- the exact complexity HDFS deliberately avoided."
+/>

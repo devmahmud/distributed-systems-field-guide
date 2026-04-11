@@ -5,6 +5,12 @@ sidebar_position: 64
 
 In a cluster of thousands of commodity machines, hardware failure is not an exception -- it is a daily event. HDFS must tolerate DataNode crashes without data loss and NameNode crashes without losing the file-to-block mapping. These are two fundamentally different problems with different solutions.
 
+<ThinkFirst question="HDFS must handle two fundamentally different types of failures: DataNode failures and NameNode failures. Which failure is more dangerous to the cluster, and why? Think about what is lost in each case and how recoverable it is.">
+
+A NameNode failure is far more dangerous. When a DataNode dies, its blocks still exist on other replicas and the NameNode simply triggers re-replication -- no data is lost. But when the NameNode fails, the entire cluster goes offline because no client can resolve file paths to block locations. Without the NameNode's metadata, the raw blocks on DataNodes are meaningless scattered data with no way to reconstruct files.
+
+</ThinkFirst>
+
 ## How does HDFS handle DataNode failures?
 
 ### Replication
@@ -27,6 +33,12 @@ This is the same pattern [GFS](/docs/gfs/google-file-system-introduction) uses: 
 :::tip[Interview angle]
 When discussing fault tolerance, distinguish between **detection** (heartbeats) and **recovery** (re-replication). The NameNode does not immediately re-replicate when a heartbeat is missed -- it waits for a configurable timeout to avoid unnecessary replication during transient network issues. This is a common follow-up question.
 :::
+
+<ThinkFirst question="The NameNode's FsImage + EditLog is analogous to GFS's checkpoint + operation log. The Secondary NameNode has a misleading name -- does it act as a hot standby that takes over on failure? What would actually be needed for true high availability?">
+
+The Secondary NameNode is not a standby at all -- it only performs periodic checkpointing by merging the FsImage with the EditLog to prevent unbounded log growth. Its state always lags behind the primary, so it cannot seamlessly take over on failure. True high availability requires a Standby NameNode that continuously replays the EditLog in real time, receives block reports from all DataNodes, and uses ZooKeeper-based leader election with fencing to prevent split-brain.
+
+</ThinkFirst>
 
 ## What happens when the NameNode fails?
 
@@ -69,3 +81,15 @@ The Secondary NameNode is **not** a backup NameNode despite its misleading name.
 :::tip[Interview angle]
 A common interview mistake is confusing the Secondary NameNode with a standby/backup. The Secondary NameNode performs only one job: periodic checkpointing (merging FsImage + EditLog). It does not serve client requests and cannot seamlessly take over on failure. If asked about NameNode HA, skip straight to the Active/Standby architecture with ZooKeeper-based failover.
 :::
+
+<Quiz
+  question="What would happen if the NameNode's disk fails and there is no remote backup of FsImage and EditLog?"
+  options={[
+    "The cluster recovers automatically because DataNodes still hold all the data blocks",
+    "The entire file system is effectively lost -- data blocks exist on DataNodes but without the NameNode's metadata, there is no way to know which blocks belong to which files or in what order",
+    "DataNodes can reconstruct the metadata from their block reports",
+    "The Secondary NameNode takes over seamlessly since it has a recent copy of the metadata"
+  ]}
+  correctIndex={1}
+  explanation="Without the NameNode's metadata (file-to-block mappings, directory structure, permissions), the raw blocks on DataNodes are meaningless -- like having pages of a book scattered across a library with no catalog. DataNode block reports only contain block IDs, not file names or ordering. The Secondary NameNode's checkpoint always lags behind the primary, so recent changes are lost. This is why HDFS writes metadata to both local disk and a remote NFS mount, and why true HA requires a Standby NameNode with shared EditLog."
+/>

@@ -35,6 +35,12 @@ flowchart LR
 Cassandra has no joins, no foreign keys, and you can only filter on primary key columns in WHERE clauses (without secondary indexes). You model your tables around your query patterns, not around entity relationships.
 :::
 
+<ThinkFirst question="Cassandra must spread data across nodes without a central coordinator. What technique would you use, and what problem does it solve compared to simple modular hashing (key % N)?">
+
+Consistent hashing maps both nodes and keys onto the same ring, so adding or removing a node only moves a fraction of the keys rather than reshuffling everything. Simple modular hashing (key % N) breaks down when N changes because nearly every key remaps to a different node, causing massive data movement.
+
+</ThinkFirst>
+
 ## Data partitioning: the ring
 
 Like [Dynamo](/docs/dynamo/data-partitioning), Cassandra uses [consistent hashing](/docs/system-design-patterns/83-2-consistent-hashing) to distribute data across nodes. All the consistent hashing and vnode concepts from Dynamo apply here identically.
@@ -98,6 +104,12 @@ flowchart TD
 Murmur3 is a non-cryptographic hash function optimized for speed and distribution quality. The name comes from its internal operations: multiply-rotate, multiply-rotate. Once a cluster is initialized with a partitioner, it cannot be changed.
 :::
 
+<ThinkFirst question="In a decentralized system like Cassandra, how can a client send a request to any node and still reach the correct data? What information must every node have?">
+
+Every node knows the full ring topology -- which token ranges are owned by which nodes -- thanks to the gossip protocol. This means any node can act as a coordinator: it hashes the partition key, determines which nodes own that range, and forwards the request. No central router is needed.
+
+</ThinkFirst>
+
 ### Coordinator node
 
 A client can connect to **any** Cassandra node. The contacted node becomes the **coordinator** for that request. Because every node knows the full ring topology (via [gossip](/docs/system-design-patterns/91-10-gossip-protocol)), any node can determine which nodes own a particular key and forward the request accordingly.
@@ -111,3 +123,13 @@ flowchart LR
 ```
 
 This is identical to [Dynamo's](/docs/dynamo/dynamo-introduction) approach -- no central routing. Any node can coordinate any request.
+
+<Quiz
+  question="You have a table with PRIMARY KEY (user_id, timestamp). Your application queries always filter by user_id and a timestamp range. What would happen if you changed the primary key to PRIMARY KEY (timestamp, user_id)?"
+  options={[
+    { text: "No difference -- both keys produce the same data distribution and query performance.", explanation: "The partition key determines data placement. Swapping it changes which node stores what and how queries are routed." },
+    { text: "Queries by user_id would become inefficient because data for a single user would be scattered across many partitions (one per timestamp).", correct: true, explanation: "With timestamp as the partition key, each unique timestamp hashes to a potentially different node. A query for one user's data must now contact many partitions instead of reading a single sorted partition." },
+    { text: "Cassandra would reject this schema because timestamp cannot be a partition key.", explanation: "Any column type can serve as a partition key. The issue is not validity but data distribution and query efficiency." },
+    { text: "Write performance would improve because timestamps are naturally sequential.", explanation: "Sequential partition keys actually cause hotspots -- all current writes hash to the same node. This hurts write distribution rather than helping it." },
+  ]}
+/>

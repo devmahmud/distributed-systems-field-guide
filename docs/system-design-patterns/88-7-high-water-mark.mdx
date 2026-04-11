@@ -7,6 +7,12 @@ A leader accepts a write and logs it. It sends the write to 3 followers. Two con
 
 How do you prevent clients from seeing data that might disappear if the leader fails?
 
+<ThinkFirst question="A leader accepts a write, logs it, and replicates it to some followers. The leader crashes before all followers confirm. A client had read that entry from the leader. The new leader doesn't have it. How do you prevent clients from seeing data that might disappear?">
+
+Track a "high-water mark" -- the index of the most recent log entry confirmed by a quorum of followers. Only expose data up to this mark to clients. Anything beyond it is speculative and invisible. If the leader crashes, the new leader is guaranteed to have all entries up to the high-water mark (because a quorum confirmed them), so no client-visible data is lost.
+
+</ThinkFirst>
+
 ## Background
 
 In a [leader-follower](/docs/system-design-patterns/85-4-leader-and-follower) setup, the leader writes to its [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) and replicates entries to followers. But replication is asynchronous -- followers may lag behind the leader. If the leader crashes, some recent entries might only exist on the leader and are lost.
@@ -54,3 +60,13 @@ This is Kafka's signature use of the pattern. Kafka brokers track the high-water
 :::tip[Interview angle]
 High-water mark comes up in any design that involves replication. The question to answer: "How do you prevent clients from reading data that might be lost during failover?" The answer: track how far replication has progressed (the high-water mark) and only expose data up to that point. This pattern is used in Kafka, Raft, and many other replicated systems.
 :::
+
+<Quiz
+  question="In Kafka, consumers can only read up to the high-water mark. What would happen if Kafka allowed consumers to read beyond it (up to the leader's latest entry)?"
+  options={[
+    { text: "Consumer throughput would improve because they see data sooner.", explanation: "While consumers would see data with lower latency, they would also see data that might disappear during leader failover. A consumer that processes and acts on such data (e.g., sending a payment confirmation) faces irrecoverable inconsistency if that data is lost." },
+    { text: "Consumers could process messages that are later lost during leader failover, creating inconsistencies where downstream systems have acted on data that no longer exists in Kafka -- a violation of exactly-once processing guarantees.", correct: true, explanation: "The high-water mark is the boundary between 'committed' (safe) and 'uncommitted' (speculative) data. If a consumer reads an uncommitted message, processes it, and the leader crashes before replication completes, the new leader doesn't have that message. But the consumer already acted on it -- the downstream effect cannot be undone." },
+    { text: "There would be no risk because Kafka's ISR mechanism guarantees all data is replicated.", explanation: "The ISR mechanism guarantees that committed data (up to the high-water mark) is replicated. Data beyond the high-water mark may only exist on the leader and is not yet replicated to ISR members. That's exactly what 'uncommitted' means." },
+    { text: "Consumers would automatically retry if the data disappears.", explanation: "Once a consumer has processed a message and committed its offset, there is no automatic retry mechanism for messages that disappear from Kafka. The damage is already done to downstream systems." },
+  ]}
+/>

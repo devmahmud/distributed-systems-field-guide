@@ -5,6 +5,12 @@ sidebar_position: 7
 
 Now that we understand the building blocks -- consistent hashing, replication, vector clocks -- let's trace how a real `put()` and `get()` request flows through the system.
 
+<ThinkFirst question="In a fully decentralized system like Dynamo, any node can receive a client request. But not every node is responsible for every key. How should the system route requests to the right node, and what are the trade-offs?">
+
+There are two main approaches. The client can be "dumb" and send requests to any node via a load balancer — simple for the client, but the receiving node may need to forward the request to the correct node (extra hop, extra latency). Alternatively, the client can be "smart" and maintain its own copy of the ring topology, routing directly to the correct node (zero-hop, lower latency). The trade-off is client complexity vs. performance: a partition-aware client is faster but must stay synchronized with ring changes.
+
+</ThinkFirst>
+
 ## Choosing the coordinator node
 
 When a client wants to read or write, it first needs to reach a **coordinator** -- the node that will manage the operation. Dynamo supports two strategies:
@@ -85,6 +91,12 @@ Each client request creates a **state machine** on the coordinator node. This st
 6. Package and return the response to the client
 7. **After returning**: wait briefly for any late responses, then trigger **read repair** on any nodes that returned stale data
 
+<ThinkFirst question="During a get() operation, the coordinator receives responses from multiple replicas. Some responses might have different vector clocks. How should the coordinator handle this before responding to the client?">
+
+The coordinator compares the vector clocks of all responses. If they all match, the data is consistent and can be returned directly. If some responses have older vector clocks (one clearly supersedes another), the coordinator returns the newest version and triggers read repair in the background to update the stale replicas. If responses have concurrent (conflicting) vector clocks where neither dominates, the coordinator must return all conflicting versions to the client for application-level reconciliation.
+
+</ThinkFirst>
+
 ## The "read-your-writes" optimization
 
 A subtle but important detail: when a `put()` follows a `get()`, the coordinator for the write is chosen as **the node that responded fastest to the preceding read**. This node likely already has the data in its cache, which increases the chance that the client will see their own write on a subsequent read ("read-your-writes" consistency).
@@ -95,6 +107,16 @@ A subtle but important detail: when a `put()` follows a `get()`, the coordinator
 - **Network partition during write**: Sloppy quorum kicks in -- writes go to healthy non-designated nodes. Conflicting versions may emerge, resolved by vector clocks on the next read.
 - **Vector clock grows too large**: Dynamo truncates it, potentially losing causal information. A known weakness.
 :::
+
+<Quiz
+  question="You configure a Dynamo cluster with N=3, R=1, W=3. What is the practical impact of this configuration?"
+  options={[
+    { text: "Reads are strongly consistent and fast, writes are fast — the best of both worlds", explanation: "With W=3, every write must be acknowledged by ALL 3 replicas before succeeding. This makes writes slow and fragile — if even one replica is down or slow, the write fails. There is no free lunch; you cannot optimize both reads and writes simultaneously." },
+    { text: "Reads are fast but may return stale data, writes are slow and vulnerable to any single node failure", correct: true, explanation: "R=1 means reads return as soon as one replica responds — fast, but you might hit a stale replica. W=3 means all replicas must acknowledge a write, making writes slow and fragile: a single node failure or timeout causes write failure. This configuration prioritizes read speed at the cost of write availability and latency." },
+    { text: "This configuration is invalid because R + W must equal N", explanation: "R + W does not need to equal N. The relationship R + W > N provides a consistency guarantee (overlap between read and write sets). Here R + W = 4 > 3, so reads and writes overlap, but the configuration is valid — it just has specific trade-offs." },
+    { text: "Writes are durable but reads always return the latest version because R + W > N", explanation: "While R + W > N (4 > 3) would guarantee reading the latest write with a strict quorum, Dynamo uses a sloppy quorum where reads and writes can go to different sets of nodes. The R + W > N guarantee does not strictly hold in Dynamo, so R=1 reads can still return stale data." },
+  ]}
+/>
 
 :::tip[Interview angle]
 When explaining Dynamo's request flow, emphasize the sequence: hash the key → find coordinator → replicate to N nodes → wait for W/R acknowledgments → handle conflicts via vector clocks → trigger read repair. This shows you understand the complete end-to-end flow, not just individual components.

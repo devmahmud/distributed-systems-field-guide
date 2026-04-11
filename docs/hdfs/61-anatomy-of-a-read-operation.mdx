@@ -5,6 +5,12 @@ sidebar_position: 61
 
 When a client reads a file from HDFS, the data never passes through the NameNode. The NameNode only tells the client *where* the blocks are -- the actual bytes flow directly from DataNodes to the client. This separation of metadata and data paths is fundamental to HDFS's throughput.
 
+<ThinkFirst question="The NameNode knows where every block lives, sorted by proximity to the client. Why does HDFS sort replica locations by network distance? What happens during a MapReduce job when the mapper can read its input block from a DataNode on the same physical machine?">
+
+Sorting by proximity ensures the client reads from the closest replica, minimizing network usage and latency. When a MapReduce mapper runs on the same machine as its input block, it can read data locally (or even use short-circuit reads that bypass the DataNode process entirely), eliminating network transfers altogether. This data locality optimization is one of the primary reasons HDFS and MapReduce achieve high throughput on commodity hardware.
+
+</ThinkFirst>
+
 ## Read flow step by step
 
 | Step | What happens |
@@ -55,3 +61,15 @@ The NameNode is consulted only for block locations, not for the data itself. If 
 When the client and the data happen to reside on the **same machine**, HDFS can bypass the DataNode entirely. Instead of routing through TCP sockets and the DataNode process, the client reads the block file directly from the local file system. This optimization -- called **short-circuit read** -- eliminates serialization overhead, context switches, and network stack processing.
 
 Short-circuit reads matter in practice because MapReduce schedulers actively try to co-locate tasks with their input data. When locality scheduling succeeds, short-circuit reads deliver the best possible read performance.
+
+<Quiz
+  question="What would happen if the NameNode returned block locations in random order instead of sorted by proximity to the client?"
+  options={[
+    "Read throughput would improve because load is distributed more evenly across DataNodes",
+    "The system would still work correctly, but clients would frequently read from cross-rack DataNodes, wasting shared inter-rack bandwidth and increasing read latency",
+    "The NameNode would use less CPU because it doesn't need to compute distances",
+    "Short-circuit reads would become more common"
+  ]}
+  correctIndex={1}
+  explanation="Proximity-sorted locations are critical for performance. Without them, a client might read from a DataNode three racks away when a replica exists on the same machine. This wastes the scarce cross-rack bandwidth that is shared by all nodes, and adds significant latency. In MapReduce workloads, where map tasks are deliberately scheduled on nodes holding their input data, losing proximity sorting would negate data locality optimizations entirely."
+/>

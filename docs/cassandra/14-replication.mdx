@@ -21,6 +21,12 @@ flowchart LR
     N1 -- "replicate" --> N3
 ```
 
+<ThinkFirst question="If you replicate data to consecutive nodes on the ring, what failure scenario are you still vulnerable to? How would you address it in a multi-data-center deployment?">
+
+Consecutive nodes on the ring might be in the same rack or data center. A rack-level failure (power, network switch) could take out all replicas simultaneously. In multi-DC deployments, you need a rack-aware strategy that places replicas in different racks within each data center, so a single physical failure never wipes out all copies.
+
+</ThinkFirst>
+
 ## Replication strategy
 
 The first replica goes to the node that owns the partition key's hash range. The remaining replicas are placed clockwise on the ring, but *how* depends on the strategy:
@@ -76,3 +82,13 @@ flowchart TD
 :::tip[Interview angle]
 When asked "How would you replicate data across data centers?", describe network topology strategy: different replication factors per DC, rack-aware placement within each DC. This shows you understand that failures are correlated by physical location.
 :::
+
+<Quiz
+  question="You have a 6-node cluster across 2 data centers (3 nodes each), using NetworkTopologyStrategy with RF=3 per DC. One entire data center goes offline. What happens to reads with LOCAL_QUORUM consistency?"
+  options={[
+    { text: "All reads fail because the cluster has lost half its nodes and cannot achieve quorum.", explanation: "LOCAL_QUORUM only requires a majority within the coordinator's local data center, not across the entire cluster." },
+    { text: "Reads from clients connected to the surviving DC succeed; reads from clients that were connected to the failed DC fail until they reconnect to the surviving DC.", correct: true, explanation: "LOCAL_QUORUM needs a majority in the coordinator's DC. The surviving DC has 3 replicas and needs 2 to agree -- easily achievable. Clients must reconnect to nodes in the surviving DC, but once they do, reads work normally." },
+    { text: "All reads succeed because Cassandra automatically reroutes to the surviving data center.", explanation: "Cassandra does not automatically redirect clients. Clients connected to the failed DC lose their connections and must be configured with failover to reconnect to the surviving DC." },
+    { text: "Reads succeed but return stale data because the failed DC might have had the latest writes.", explanation: "If writes also used LOCAL_QUORUM, the surviving DC already has quorum-acknowledged copies of all committed writes. No data staleness occurs for writes that were acknowledged." },
+  ]}
+/>

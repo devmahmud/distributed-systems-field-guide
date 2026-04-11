@@ -5,6 +5,12 @@ sidebar_position: 51
 
 Reads are simple -- pick a replica and fetch bytes. Writes are where distributed file systems get hard. GFS must ensure that a mutation reaches **all replicas in the same order**, even when multiple clients write concurrently. The mechanism that makes this work is the **chunk lease**.
 
+<ThinkFirst question="If three replicas must all receive the same mutation, how do you ensure they apply mutations in the same order, and who decides the order?">
+
+GFS delegates ordering to a **primary replica** rather than the master. The master grants a time-limited lease to one replica, making it the primary. The primary assigns consecutive serial numbers to all incoming mutations and forwards them to secondaries in that order. This ensures all replicas apply mutations identically without burdening the master with per-write coordination.
+
+</ThinkFirst>
+
 ## Chunk leases
 
 When a mutation (write, append, or delete) targets a chunk, the master grants a **60-second [lease](/docs/system-design-patterns/89-8-lease)** to one of the replicas. That replica becomes the **primary** for the chunk and is responsible for:
@@ -79,6 +85,12 @@ sequenceDiagram
     Primary-->>Client: 7. Success / Error
 ```
 
+<ThinkFirst question="Why is it beneficial to push data to replicas first and only then issue the write command, rather than combining them?">
+
+Separating data flow from control flow allows GFS to optimize each independently. Data is pushed through a chain topology where each machine forwards to the nearest unpushed replica, maximizing each machine's outbound bandwidth. The write command is then a small control message that the primary serializes and forwards. This decoupling means heavy data transfer can proceed without blocking on ordering decisions, and the network is utilized more efficiently.
+
+</ThinkFirst>
+
 ## Why separate data flow from control flow?
 
 | Concern | Handled by | Optimization |
@@ -90,3 +102,15 @@ sequenceDiagram
 :::warning
 If a write **fails on some secondaries but succeeds on the primary**, GFS does **not** roll back the primary. The affected chunk region enters an **inconsistent state** -- different replicas hold different data. The client retries the operation, but GFS does not guarantee that all replicas converge. Applications must handle this (e.g., by checksumming records and deduplicating on read). This is a direct consequence of GFS's relaxed consistency model.
 :::
+
+<Quiz
+  question="What would happen if GFS sent data directly from the client to ALL replicas simultaneously (fan-out) instead of using a chain topology?"
+  options={[
+    "Writes would be faster because all replicas receive data in parallel",
+    "The client's outbound network bandwidth would become the bottleneck, since it must send the same data N times instead of once",
+    "The master would need to coordinate data flow across all replicas",
+    "Replicas would receive data in a more consistent order"
+  ]}
+  correctIndex={1}
+  explanation="In a fan-out model, the client must send the full data to every replica, consuming N times its outbound bandwidth. With chain replication, the client sends data once to the nearest replica, which forwards it to the next, and so on. Each machine in the chain uses its full outbound bandwidth to forward data to one neighbor, maximizing overall network utilization. This is why GFS's chain topology is superior for large writes."
+/>

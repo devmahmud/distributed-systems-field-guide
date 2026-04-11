@@ -5,6 +5,12 @@ sidebar_position: 31
 
 How does a system that writes everything to disk achieve millions of messages per second? Kafka's performance comes from a combination of clever design decisions that exploit how modern hardware and operating systems actually work.
 
+<ThinkFirst question="Conventional wisdom says &quot;disk is slow, RAM is fast.&quot; Yet Kafka writes everything to disk and still achieves millions of messages per second. Before reading how, think about what kind of disk access patterns are fast vs. slow, and whether the operating system might help bridge the disk-RAM performance gap.">
+
+Sequential disk I/O is orders of magnitude faster than random access -- competitive with random RAM access on SSDs. Kafka exploits this with append-only writes, and the OS page cache transparently keeps recently written data in RAM. Combined with zero-copy transfers and batching, Kafka achieves near network-speed throughput despite being disk-based.
+
+</ThinkFirst>
+
 ## Why disk-based Kafka is fast
 
 Kafka writes all messages to disk -- no RAM caching at the application level. This sounds slow, but Kafka exploits three facts about modern hardware:
@@ -30,6 +36,12 @@ Kafka retains messages based on configurable policies:
 
 Kafka's constant-time performance means storing weeks of data has negligible impact on throughput.
 
+<ThinkFirst question="If one misbehaving client produces or consumes data at an extremely high rate, it could starve other clients of broker resources. How would you throttle a single client without affecting others, and without requiring the client to implement special backoff logic?">
+
+Kafka supports byte-rate quotas per client ID. When a client exceeds its quota, the broker transparently throttles it by delaying responses rather than returning errors -- so the client slows down without needing any special backoff logic, and other clients are unaffected.
+
+</ThinkFirst>
+
 ## Client quotas
 
 To prevent misbehaving clients from monopolizing broker resources, Kafka supports **byte-rate quotas** per client ID. When a client exceeds its quota, the broker doesn't return an error -- it **throttles** the client by delaying responses. This keeps quota enforcement transparent to the client (no special backoff logic needed).
@@ -46,3 +58,15 @@ To prevent misbehaving clients from monopolizing broker resources, Kafka support
 :::tip[Interview angle]
 When asked "Why is Kafka fast despite writing to disk?", the answer is: sequential I/O (not random), OS page cache (free RAM caching), zero-copy (data bypasses the application on reads), and batching (amortize I/O overhead). These are the four pillars -- mention all four.
 :::
+
+<Quiz
+  question="If Kafka stored messages in a B-tree index (like a traditional database) instead of an append-only log, how would performance change?"
+  options={[
+    "Performance would improve because B-trees allow faster lookups by message key.",
+    "Throughput would drop dramatically because B-tree writes require random disk I/O, invalidating Kafka's sequential I/O advantage and making OS page cache less effective.",
+    "There would be no difference because the OS page cache handles both access patterns equally well.",
+    "Read performance would improve but write performance would stay the same."
+  ]}
+  correct={1}
+  explanation="Kafka's entire performance model depends on sequential I/O. B-tree insertions require random disk seeks to find the correct position, update index nodes, and potentially rebalance the tree. This would destroy Kafka's sequential write advantage (which achieves near-disk-bandwidth throughput), reduce the effectiveness of the OS page cache (which is optimized for sequential access patterns), and eliminate the possibility of zero-copy transfers (since data would need to be read from scattered disk locations). The append-only log is a deliberate design choice that trades random-access flexibility for raw throughput."
+/>

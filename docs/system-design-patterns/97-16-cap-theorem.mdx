@@ -5,6 +5,12 @@ sidebar_position: 97
 
 The CAP theorem is probably the most cited -- and most misunderstood -- concept in distributed systems. It sounds simple, but the implications are subtle and shape every major design decision in the systems we study in this course.
 
+<ThinkFirst question="A network partition splits your distributed database into two halves. Clients on both sides are still sending reads and writes. You have to make a choice: do you reject some requests to maintain consistency, or serve all requests knowing some may return stale data?">
+
+This is the fundamental CAP trade-off. If you reject requests on the minority side (or both sides refuse until they can verify consistency), you maintain consistency but sacrifice availability -- a CP choice. If both sides continue serving requests independently, you maintain availability but clients on different sides may see different data -- an AP choice. You cannot have both during a partition.
+
+</ThinkFirst>
+
 ## Background
 
 In a distributed system, your data lives on multiple machines connected by a network. Networks are unreliable -- cables get cut, switches fail, data centers lose connectivity. When this happens, parts of your system can't talk to each other. This is called a **network partition**, and it's not a theoretical concern -- it *will* happen in any system that runs long enough at scale.
@@ -78,3 +84,13 @@ When asked about CAP in an interview, don't just recite the definition. Show tha
 ## CAP doesn't tell the whole story
 
 CAP is a useful mental model, but it's incomplete. It says nothing about what happens when there is *no* partition -- yet real systems still have to choose between latency and consistency during normal operation. That's where the [PACELC theorem](/docs/system-design-patterns/98-17-pacelc-theorem) comes in, extending CAP to cover the full picture.
+
+<Quiz
+  question="Cassandra lets you choose consistency level per query (ONE, QUORUM, ALL). A developer uses consistency level ONE for all reads and writes. During a network partition, what guarantee does the application have?"
+  options={[
+    { text: "Strong consistency, because Cassandra handles partitions internally.", explanation: "With consistency level ONE, reads and writes succeed as long as one replica responds. During a partition, the responding replica may not have the latest data. R + W (1 + 1 = 2) is not greater than N (typically 3), so there is no overlap guarantee." },
+    { text: "The application has no consistency guarantee -- reads may return stale data even during normal operation (not just during partitions), because consistency level ONE means R + W does not exceed N and there is no guaranteed overlap between write and read replica sets.", correct: true, explanation: "With consistency level ONE, Cassandra operates in AP mode. Writes go to one replica, reads come from one replica, and there's no guarantee they're the same replica. This means stale reads can happen even without partitions -- partitions just make it worse. The developer has traded consistency for maximum availability and minimum latency. If they need consistency, they should use QUORUM (R + W > N)." },
+    { text: "Eventual consistency with a guarantee that all replicas converge within seconds.", explanation: "While Cassandra does eventually converge, there is no time-bound guarantee. Replication may take milliseconds or minutes depending on network conditions. During a partition, convergence is delayed until the partition heals." },
+    { text: "The same guarantee as using consistency level ALL, just with higher performance.", explanation: "ONE and ALL provide fundamentally different guarantees. ALL ensures every replica has the data before acknowledging -- strong consistency. ONE ensures only one replica has it -- eventual consistency. They are at opposite ends of the consistency spectrum." },
+  ]}
+/>

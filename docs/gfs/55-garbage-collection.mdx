@@ -5,6 +5,12 @@ sidebar_position: 55
 
 What happens when you delete a file in GFS? Nothing -- at least not immediately. GFS uses **lazy deletion**, a design choice that trades immediate space reclamation for simplicity, reliability, and safety.
 
+<ThinkFirst question="When a client deletes a file, should GFS immediately free the disk space? What happens if the deletion message to a ChunkServer is lost?">
+
+Immediate deletion is unreliable in a distributed system because messages can be lost -- if a ChunkServer never receives the delete command, it holds an orphaned chunk indefinitely with no mechanism to reclaim it. Lazy deletion solves this: the file is renamed to a hidden name, and actual reclamation happens during regular background scans and heartbeat exchanges, which naturally catch any missed deletions. The delay also provides a safety window for recovering accidentally deleted files.
+
+</ThinkFirst>
+
 ## How lazy deletion works
 
 When a client deletes a file, GFS does two things and stops:
@@ -48,3 +54,15 @@ GFS offers workarounds:
 :::warning
 The three-day default delay means cluster capacity planning must account for "dead but not yet collected" data. In a system with high file churn, this overhead can be significant. Always factor garbage collection lag into storage capacity estimates.
 :::
+
+<Quiz
+  question="What would happen if GFS used immediate (eager) deletion instead of lazy garbage collection?"
+  options={[
+    "The system would be simpler and more efficient in all cases",
+    "If a deletion message to a ChunkServer is lost, the master and ChunkServer would become permanently out of sync, leaving orphaned chunks consuming disk space with no mechanism to reclaim them",
+    "Accidental deletions would still be recoverable through the operation log",
+    "Storage utilization would improve but write performance would suffer"
+  ]}
+  correctIndex={1}
+  explanation="Lazy deletion is fundamentally more reliable in a distributed system where messages can be lost. With eager deletion, a lost message means the master thinks a chunk is deleted but the ChunkServer still holds it -- an orphan that wastes space indefinitely. With lazy deletion, the next HeartBeat exchange catches any missed deletions because the master simply tells ChunkServers which chunks are no longer valid. The three-day delay also provides an accidental deletion safety net that eager deletion cannot offer."
+/>

@@ -5,6 +5,12 @@ sidebar_position: 42
 
 Where does Chubby actually store its data? The answer changed over time -- and the migration story reveals important lessons about dependency management in distributed systems.
 
+<ThinkFirst question="Chubby initially used Berkeley DB (a third-party database) for storage. What risks does depending on an external storage engine create for a critical infrastructure service like Chubby?">
+
+A third-party dependency creates long-term risk: the external project may change direction, introduce breaking changes, or have bugs that the Chubby team cannot fix without waiting for upstream patches. For a service that underpins GFS, BigTable, and MapReduce, any storage-layer bug is a company-wide incident. Owning the storage engine gives the team full control over performance, reliability, and the replication protocol -- which is why Chubby eventually replaced Berkeley DB with a custom database.
+
+</ThinkFirst>
+
 ## Evolution of Chubby's storage
 
 Chubby initially used a replicated version of [Berkeley DB](https://www.usenix.org/legacy/event/usenix99/full_papers/olson/olson.pdf). The Chubby team eventually replaced it with a custom-built database, citing the risk of depending on a third-party storage engine for such a critical service.
@@ -59,3 +65,13 @@ The global cell stores:
 - Chubby's own ACLs
 - Files where Chubby cells and other systems advertise their presence to monitoring services
 - Pointers to large data sets (e.g., [BigTable](/docs/bigtable/bigtable-introduction) cells) and configuration files for other systems
+
+<Quiz
+  question="Chubby backs up its database snapshots to a GFS server in a different building. What would happen if it backed up to a GFS server in the same building instead?"
+  options={[
+    { text: "Backup reliability would improve because the data stays closer to the source.", explanation: "Physical proximity is irrelevant for backup reliability. The concern is about failure correlation -- a building-level failure (power outage, fire, network cut) could take down both Chubby and its backup simultaneously." },
+    { text: "A building-level failure could create a deadlock: the local GFS cell might depend on this Chubby cell for master election, and Chubby cannot restore its state without accessing GFS -- making both systems unrecoverable from the same failure event.", correct: true, explanation: "This is the cyclic dependency problem. Chubby elects leaders for GFS. If Chubby's backup is stored in a GFS cell that depends on the same Chubby cell, a building-level failure could prevent both from recovering. By backing up to a different building's GFS, Chubby ensures its recovery path is independent of the systems that depend on it." },
+    { text: "There would be no difference because GFS replicates data across racks within a building.", explanation: "GFS rack-level replication protects against individual machine or rack failures, not building-level failures. If the entire building loses power or connectivity, all racks in the building are affected simultaneously." },
+    { text: "Chubby's performance would improve because backup writes would be faster.", explanation: "Backup write speed is a secondary concern compared to recovery reliability. Chubby snapshots every few hours, so the latency of individual backup writes is not a performance bottleneck." },
+  ]}
+/>

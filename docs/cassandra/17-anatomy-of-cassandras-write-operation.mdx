@@ -11,6 +11,12 @@ Cassandra's write path is designed for **extreme write performance**. Every writ
 4. Later: flush MemTable to **SSTable** (on disk) -- permanent storage
 5. Later: **compaction** merges SSTables -- cleanup
 
+<ThinkFirst question="Cassandra writes data to both a commit log and a MemTable. Why not skip the commit log and write directly to the MemTable, then flush to disk later?">
+
+The MemTable is in memory, and memory is volatile -- a crash or power failure would lose all unflushed data. The commit log provides durability: since it is an append-only file on disk, the data survives crashes. On recovery, Cassandra replays the commit log to reconstruct the MemTable. Without it, any data written since the last SSTable flush would be permanently lost.
+
+</ThinkFirst>
+
 ## Step 1: Commit log
 
 The first thing a node does with a write is append it to the **commit log** -- a [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) stored on disk. The write is not considered successful until it's in the commit log. This ensures that if the node crashes before the MemTable is flushed, the data can be recovered by replaying the log.
@@ -51,6 +57,12 @@ flowchart LR
     MT -. "fast access" .-> Reads["Serve Reads"]
 ```
 
+<ThinkFirst question="After flushing a MemTable to an SSTable on disk, why does Cassandra make SSTables immutable rather than updating them in place when new writes arrive?">
+
+Immutability eliminates the need for locks and prevents partial-update corruption -- reads and writes never contend on the same file. It also enables simple crash recovery: an SSTable is either fully written or not. The trade-off is that updates and deletes create new entries instead of modifying existing ones, requiring compaction to clean up later. This is a deliberate design choice favoring write throughput over storage efficiency.
+
+</ThinkFirst>
+
 ## Step 3: SSTable flush
 
 When the MemTable reaches a size threshold, it's flushed to disk as an **SSTable** (Sorted String Table -- a term borrowed from [BigTable](/docs/bigtable/bigtable-introduction)). At this point:
@@ -81,3 +93,13 @@ flowchart TD
 :::tip[Why writes are so fast]
 Every step in the write path is **sequential I/O**: commit log append → MemTable insert (memory, sorted) → SSTable flush (sequential write). No reads. No seeks. No random access. This is why Cassandra can achieve hundreds of thousands of writes per second per node.
 :::
+
+<Quiz
+  question="A Cassandra node crashes immediately after acknowledging a write to the client but before the MemTable is flushed to an SSTable. What happens to that write when the node restarts?"
+  options={[
+    { text: "The write is lost because the MemTable was in memory and is gone after the crash.", explanation: "Cassandra writes to the commit log on disk before acknowledging. The MemTable loss is recoverable." },
+    { text: "The write is recovered by replaying the commit log, which reconstructs the MemTable entry.", correct: true, explanation: "The commit log is written to disk before the client receives an acknowledgment. On restart, Cassandra replays all commit log entries that were not yet flushed to SSTables, restoring the MemTable to its pre-crash state. This is the entire purpose of the write-ahead log." },
+    { text: "The write is recovered from other replicas via read repair.", explanation: "While read repair could eventually fix the inconsistency, the node does not rely on it. The commit log is the primary recovery mechanism for local data, and it works even if no other replicas exist." },
+    { text: "The write is lost, but the coordinator retries it automatically when the node comes back.", explanation: "The coordinator does not retry writes after acknowledgment. The write is preserved locally through the commit log, not through coordinator retries." },
+  ]}
+/>

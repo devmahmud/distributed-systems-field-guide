@@ -26,6 +26,12 @@ flowchart LR
     style H fill:#fbb,stroke:#333
 ```
 
+<ThinkFirst question="Traditional message queues delete messages after they are consumed. What advantages and disadvantages would there be if a messaging system kept messages around even after consumption? Think about debugging, replaying events, and storage costs.">
+
+Retaining messages after consumption lets consumers re-read old messages at any time -- enabling replay for debugging, recomputation of derived data, and allowing new consumers to process historical data from the beginning. The trade-off is higher storage costs, but Kafka's constant-time performance means long retention has negligible impact on throughput.
+
+</ThinkFirst>
+
 ### Topics are not queues
 
 Unlike traditional message queues, Kafka topics **retain messages after consumption**. Messages stay for a configurable retention period (or until a size limit is hit). Consumers can re-read old messages at any time by resetting their offset. Kafka's performance is constant regardless of data size, so long retention is practical.
@@ -42,6 +48,12 @@ flowchart LR
 ### Producers and consumers are fully decoupled
 
 Producers write without knowing who (or whether anyone) reads. Consumers read without knowing who produced. They never interact directly -- Kafka sits between them. This decoupling is what makes Kafka so flexible as an integration backbone.
+
+<ThinkFirst question="If producers and consumers are fully decoupled and never interact directly, how does a consumer know where to find its messages? What component must sit in the middle, and what responsibilities does it need?">
+
+A Kafka cluster of brokers sits in the middle, with ZooKeeper (or KRaft) providing coordination metadata like broker addresses, topic configurations, and partition leader locations. The consumer connects to any broker, discovers the correct partition leaders, and reads messages directly from them -- never needing to know anything about the producers.
+
+</ThinkFirst>
 
 ## Cluster architecture
 
@@ -67,3 +79,15 @@ flowchart TD
 :::info[ZooKeeper is being replaced]
 Newer Kafka versions (3.x+) introduce **KRaft mode**, which replaces ZooKeeper with an internal Raft-based consensus protocol. This simplifies deployment and removes the external dependency. The concepts in this course apply to both modes -- the coordination logic is the same, just managed differently.
 :::
+
+<Quiz
+  question="What would happen if Kafka deleted messages immediately after a consumer reads them, like a traditional message queue?"
+  options={[
+    "Nothing would change -- consumers rarely need to re-read messages.",
+    "New consumers joining later could never process historical data, and replaying events after a bug fix would be impossible.",
+    "It would improve performance because the broker stores less data.",
+    "Producers would need to resend messages whenever a new consumer subscribes."
+  ]}
+  correct={1}
+  explanation="Kafka's retention model is a key architectural advantage. By keeping messages after consumption, new consumers can start from the beginning of a topic to build their own state, and existing consumers can replay messages to recompute derived data or recover from processing bugs. This is what makes Kafka suitable as an event sourcing backbone, not just a transient message bus."
+/>

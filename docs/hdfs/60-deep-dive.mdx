@@ -31,6 +31,12 @@ HDFS maps every server to a specific rack and measures **network distance in hop
 
 This topology awareness drives replica placement decisions, read-path optimizations (prefer the closest replica), and pipeline construction during writes.
 
+<ThinkFirst question="When placing three replicas of a block, you face a trade-off between failure isolation and write performance. Placing all replicas on the same rack is fast but fragile. Spreading them across three different racks is safe but slow. Can you think of a middle ground that balances both concerns?">
+
+HDFS places the first replica on the writer's node, then sends the second and third replicas to two different nodes on a single remote rack. This way, the write pipeline only crosses the rack boundary once (saving bandwidth), while the data still survives a complete rack failure because replicas exist on two separate racks. It is a carefully tuned compromise between write speed and fault tolerance.
+
+</ThinkFirst>
+
 ## Rack-aware replication
 
 HDFS's replica placement policy directly optimizes for surviving rack-level failures while keeping write latency reasonable. For a replication factor of three:
@@ -70,6 +76,12 @@ Rack-aware replication is a classic trade-off question. Writing across racks cos
 
 This scheme closely mirrors [GFS's replication strategy](/docs/gfs/google-file-system-introduction), where the Master also spreads chunk replicas across racks.
 
+<ThinkFirst question="HDFS's consistency model is much simpler than GFS's. If you remove concurrent writers and random writes from the equation, how much simpler does the consistency problem become? What failure scenarios no longer need to be handled?">
+
+Without concurrent writers, there are no write conflicts, no need for mutation ordering via primary leases, and no risk of "defined but inconsistent" regions where replicas diverge. HDFS can enforce strong consistency simply by requiring all replicas to acknowledge each write before declaring success. This eliminates the need for vector clocks, conflict resolution, or the complex "consistent" vs. "inconsistent" region semantics that GFS had to define.
+
+</ThinkFirst>
+
 ## Synchronization semantics
 
 HDFS follows a **write-once, read-many** access pattern:
@@ -94,3 +106,15 @@ Strong consistency is straightforward in HDFS because it forbids concurrent writ
 :::tip[Interview angle]
 If asked how HDFS achieves strong consistency, the answer is simple: single-writer semantics plus all-replica-acknowledged writes. No concurrent writers means no write conflicts, no need for vector clocks, and no "defined but inconsistent" regions like GFS had.
 :::
+
+<Quiz
+  question="HDFS places the 2nd and 3rd replicas on the same rack (different from the writer's rack). What would happen if instead it placed each replica on a separate rack (3 different racks total)?"
+  options={[
+    "Fault tolerance would improve significantly because data survives any two rack failures",
+    "Write latency would increase because the pipeline must cross two rack boundaries instead of one, and intra-rack bandwidth for the 2nd-to-3rd hop would be lost",
+    "The NameNode would need more memory to track cross-rack placements",
+    "Read performance would always be worse because data is more spread out"
+  ]}
+  correctIndex={1}
+  explanation="HDFS's placement policy is a carefully tuned compromise. By placing the 2nd and 3rd replicas on the same remote rack, writes only cross the rack boundary once (1st to 2nd replica), and the 2nd-to-3rd hop uses fast intra-rack bandwidth. Spreading across three racks would require two cross-rack hops, increasing write latency. The current scheme already survives single-rack failures (data exists on two racks), which covers the vast majority of failure scenarios."
+/>

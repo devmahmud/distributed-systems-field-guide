@@ -7,6 +7,12 @@ The [CAP theorem](/docs/system-design-patterns/97-16-cap-theorem) tells you what
 
 CAP says nothing about this. PACELC fills the gap.
 
+<ThinkFirst question="CAP tells you what happens during partitions. But partitions are rare -- most of the time your system is running normally. What trade-off do you still face on every single request during normal operation?">
+
+Even without partitions, replicating data takes time. If you wait for all replicas to confirm before responding, you get strong consistency but higher latency. If you respond after writing to one replica, you get low latency but risk stale reads from other replicas. This latency-consistency trade-off exists on every request, not just during failures, and is captured by the "Else" part of PACELC.
+
+</ThinkFirst>
+
 ## Background
 
 CAP tells you: during a partition (P), choose availability (A) or consistency (C). But real systems spend most of their time *not* partitioned. And even without partitions, there's a fundamental tension: replicating data takes time. If you wait for all replicas to confirm before responding, you get consistency but higher latency. If you respond after writing to one replica, you get low latency but risk stale reads.
@@ -67,3 +73,13 @@ An interesting hybrid. During a partition, MongoDB's asynchronous replication me
 :::tip[Interview angle]
 PACELC is the answer when an interviewer asks "What about when there's no partition?" or "CAP only covers failure scenarios -- what about normal operation?" The key phrase: "CAP only describes partition behavior. PACELC extends it to cover the latency-consistency trade-off during normal operation, which affects every request, not just failures."
 :::
+
+<Quiz
+  question="Dynamo is classified as PA/EL (availability during partitions, low latency during normal operation). What would a PA/EC system look like, and why is this combination unusual?"
+  options={[
+    { text: "PA/EC is impossible because availability and consistency are always at odds.", explanation: "PA/EC is possible: during partitions, choose availability (accept writes on both sides). During normal operation, choose consistency (wait for replication to complete before acknowledging). MongoDB in its default configuration approximates this behavior." },
+    { text: "A PA/EC system accepts writes during partitions (risking inconsistency) but waits for full replication during normal operation (ensuring consistency). This is unusual because it creates an inconsistent experience: the system is eventually consistent during failures but strongly consistent otherwise, making it harder for developers to reason about.", correct: true, explanation: "The unusual aspect is the asymmetry: during normal operation, the system pays for full replication latency to provide consistency. But during a partition, it drops that guarantee to maintain availability. Developers must handle both consistency models -- strong consistency most of the time, but eventual consistency during failures. MongoDB's default config with async replication is an example: reads from the primary are consistent, but writes acknowledged before replication can be lost during failover." },
+    { text: "PA/EC is the same as PA/EL because consistency and latency are the same thing.", explanation: "Consistency and latency are different dimensions. Low latency means responding quickly (possibly before replication completes). Consistency means ensuring all replicas agree before responding. You can have low latency with eventual consistency (EL) or high latency with strong consistency (EC)." },
+    { text: "No real system uses PA/EC because it offers the worst of both worlds.", explanation: "PA/EC offers strong consistency during normal operation (which is most of the time) and availability during partitions (which is what many applications need). MongoDB's default configuration demonstrates that this combination is practical and useful." },
+  ]}
+/>

@@ -5,6 +5,12 @@ sidebar_position: 77
 
 What happens when a GFS master crashes? When a ChunkServer loses a disk? When data silently corrupts on disk? BigTable delegates durability to [GFS](/docs/gfs/google-file-system-introduction), so understanding GFS's fault tolerance mechanisms is essential to understanding BigTable's reliability guarantees.
 
+<ThinkFirst question="GFS replicates data across multiple ChunkServers for durability, but how do you detect if one of those replicas has silently become corrupted on disk (bit rot) without anyone reading it?">
+
+Use checksums on each data block, verified during reads. But relying only on read-time verification means corruption in rarely-accessed data could go undetected for months. The solution is to also run background "patrol reads" during idle periods, proactively scanning chunks and verifying checksums before corruption has a chance to spread or compound.
+
+</ThinkFirst>
+
 ## Fault tolerance
 
 GFS uses two strategies to handle failures:
@@ -58,3 +64,13 @@ Checksumming has minimal impact on read performance because:
 :::tip[Interview angle]
 The checksum strategy for appends is a subtle optimization worth mentioning in interviews. GFS skips verifying the last partial block during appends (which could mask existing corruption) but catches it on the next read. This trade-off prioritizes append throughput -- critical for BigTable's commit log writes, which are always appends. When discussing data integrity in system design, show that you understand these kinds of performance-vs-safety trade-offs.
 :::
+
+<Quiz
+  question="GFS uses a replication factor of 3 by default. What would happen if a ChunkServer with a corrupted replica serves a read before the corruption is detected?"
+  options={[
+    { text: "The client would receive corrupted data silently because GFS has no integrity checks.", explanation: "GFS does have integrity checks -- each 64KB block has a 32-bit checksum verified before data is returned to the client. Corruption is caught at read time." },
+    { text: "The ChunkServer verifies the checksum before returning data, detects the corruption, reports it to the master, and the master directs the client to a healthy replica -- the corrupted copy is then re-replicated from a good replica.", correct: true, explanation: "This is the layered defense: checksums detect corruption, replication provides recovery. The ChunkServer never returns data with a failed checksum. Instead, it triggers a repair workflow: the client gets good data from another replica, and the master schedules re-replication to restore the target replica count." },
+    { text: "The read would fail permanently because the data is lost.", explanation: "With a replication factor of 3, data is lost only if all three replicas are corrupted or lost before GFS can react. A single corrupt replica is handled by reading from one of the other two healthy copies." },
+    { text: "Shadow masters would detect and fix the corruption automatically.", explanation: "Shadow masters are read-only replicas of the GFS master's metadata, not data replicas. They have no role in detecting or repairing chunk-level data corruption." },
+  ]}
+/>

@@ -5,6 +5,12 @@ sidebar_position: 91
 
 You have a cluster of 100 nodes. Node #42 just went down. How does every other node find out?
 
+<ThinkFirst question="In a 1,000-node cluster with no central coordinator, how would you spread the news that Node #42 went down to every other node without sending O(N^2) messages?">
+
+Use epidemic-style propagation: each node that knows about the failure tells one random peer per round. In round 1, 1 node tells 1 peer (2 know). In round 2, 2 nodes each tell 1 peer (up to 4 know). After ~log2(N) rounds (~10 rounds for 1,000 nodes), all nodes know. This gossip approach uses only O(N) messages per round -- each node sends exactly one message -- compared to O(N^2) for all-to-all communication.
+
+</ThinkFirst>
+
 ## Background
 
 In a large distributed system, there's no central authority that tracks which nodes are alive. You could have every node send a [heartbeat](/docs/system-design-patterns/90-9-heartbeat.mdx) to every other node, but that means **O(N²)** messages per round. In a 1,000-node cluster, that's a million messages every tick -- an absurd waste of network bandwidth.
@@ -100,3 +106,13 @@ HashiCorp's service mesh tools use the SWIM gossip protocol variant for membersh
 :::tip[Interview angle]
 Gossip protocol is the answer whenever an interviewer asks: "How do nodes in a decentralized system learn about each other's state?" If the system has a leader (like GFS or BigTable), the leader can track everything. But if it's leaderless (like Dynamo or Cassandra), gossip is how information spreads. The key phrase: "exponential propagation with O(N) messages per round."
 :::
+
+<Quiz
+  question="In a gossip-based system, Node A detects that Node B is down and starts gossiping this information. 5 seconds later, Node B recovers. What happens during the propagation delay?"
+  options={[
+    { text: "The gossip about Node B being down is automatically retracted.", explanation: "Gossip protocols do not have a retraction mechanism. Once information starts spreading, it continues propagating through the cluster. Node B's recovery will also spread via gossip, but both pieces of information propagate independently." },
+    { text: "Some nodes believe Node B is down while others believe it is up, because gossip propagation is eventually consistent -- the 'Node B is down' and 'Node B is recovered' messages race through the cluster, and individual nodes may temporarily have contradictory views.", correct: true, explanation: "This is the fundamental trade-off of gossip: eventual consistency. Different nodes learn information at different times. During the convergence window, some nodes route around Node B (thinking it's dead) while others still send it requests. The system converges after O(log N) rounds, but during that window, the cluster has an inconsistent view. This is acceptable for systems that prioritize availability over strong consistency." },
+    { text: "Gossip would detect the recovery instantly because it runs continuously.", explanation: "Gossip runs at fixed intervals (e.g., every second). Node B's recovery is detected when a node successfully gossips with B or receives gossip about B's new heartbeat generation. This takes multiple rounds to propagate cluster-wide." },
+    { text: "The system would mark Node B as permanently dead and not accept it back.", explanation: "Gossip-based systems track generation numbers or heartbeat counters. When Node B restarts with a higher generation number, other nodes recognize it as a recovered (not new) node and update their state tables accordingly." },
+  ]}
+/>

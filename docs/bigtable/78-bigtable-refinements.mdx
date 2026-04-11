@@ -5,6 +5,12 @@ sidebar_position: 78
 
 The core BigTable design -- MemTable, SSTables, commit log -- works, but raw performance requires additional engineering. Google implemented several refinements to squeeze out better throughput, lower latency, and faster recovery. Each refinement targets a specific bottleneck.
 
+<ThinkFirst question="A BigTable row might have 100 column families, but a typical query only needs 2-3 of them. If all column families are stored in the same SSTable, every read wastes I/O on irrelevant data. How would you optimize storage layout for this access pattern?">
+
+Group related column families into separate SSTables (locality groups) so that a query touching only a few column families reads only the relevant files from disk. This is the same principle behind columnar storage: co-locate data that is accessed together, and separate data that is accessed independently. You can even mark frequently-accessed locality groups as in-memory for zero-disk-seek access.
+
+</ThinkFirst>
+
 ## Locality groups
 
 Clients can group multiple column families into a **locality group**. BigTable generates a separate SSTable for each locality group.
@@ -89,3 +95,13 @@ When the master moves a Tablet between servers, the **source** server performs c
 :::tip[Interview angle]
 This three-step compaction during Tablet transfer is a great example of **minimizing recovery time through proactive work**. The same principle appears in database failover (WAL shipping), VM live migration (iterative memory copy), and leader handoff protocols. When discussing availability in interviews, mention that planned transfers can be made nearly instantaneous by doing the heavy lifting before the handoff.
 :::
+
+<Quiz
+  question="BigTable uses a single commit log per tablet server instead of one per tablet. What would happen if you switched to per-tablet commit logs?"
+  options={[
+    { text: "Recovery would be faster because each tablet's log is independent and smaller.", explanation: "While individual log files would be smaller, writing to many separate log files simultaneously causes disk head seeks between files, dramatically reducing write throughput. The write path performance cost outweighs the recovery benefit." },
+    { text: "Write throughput would drop significantly because the disk would need to seek between many concurrent log files instead of writing sequentially to a single file, even though recovery of individual tablets would become simpler.", correct: true, explanation: "Sequential disk I/O is orders of magnitude faster than random I/O. A single commit log means all writes from all tablets on a server are sequential appends to one file. Per-tablet logs would require the disk to seek between files on every write, destroying throughput. BigTable chose to optimize the write path (which happens on every request) and accepted more complex recovery (which happens rarely)." },
+    { text: "There would be no significant difference because modern SSDs handle random writes well.", explanation: "While SSDs reduce the seek penalty compared to spinning disks, BigTable was designed for commodity hardware with spinning disks. Even on SSDs, sequential writes are still faster than random writes due to write amplification and garbage collection in flash storage." },
+    { text: "Memory usage would decrease because each log would be smaller.", explanation: "The total amount of log data is the same regardless of how it is partitioned across files. Per-tablet logs do not reduce the total memory or storage footprint." },
+  ]}
+/>

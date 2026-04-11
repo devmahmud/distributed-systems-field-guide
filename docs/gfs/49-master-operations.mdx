@@ -13,6 +13,12 @@ The master's key responsibilities:
 - Balancing load across ChunkServers
 - Reclaiming unused storage
 
+<ThinkFirst question="If the file system required a write lock on the parent directory for every file creation, what would happen when hundreds of MapReduce tasks create files in the same directory simultaneously?">
+
+A write lock on the parent directory would serialize all file creations, turning the directory into a concurrency bottleneck and destroying parallelism. The insight is that file creation only needs a **read lock** on the parent directory -- it does not modify the parent itself. This allows multiple files to be created concurrently in the same directory, which is critical for workloads like MapReduce where many tasks write output files simultaneously.
+
+</ThinkFirst>
+
 ## Namespace management and locking
 
 GFS does **not** use a traditional i-node tree structure for its namespace. Instead, it uses a **flat hash map** that maps full pathnames to metadata, with **reader-writer locks** on each entry for synchronization.
@@ -64,6 +70,12 @@ The master also throttles re-replication bandwidth per ChunkServer to avoid star
 
 The master periodically rebalances replicas to even out disk usage and load. When new ChunkServers join the cluster, the master fills them **gradually** rather than flooding them with writes.
 
+<ThinkFirst question="How would the master detect that a ChunkServer's data is stale after it comes back online, without comparing data byte-by-byte?">
+
+GFS uses **chunk version numbers**. Every time the master grants a new lease for a chunk, it increments the version number and all up-to-date replicas record it. A ChunkServer that was offline during a mutation still has the old version number. When it restarts and reports its chunks and versions via heartbeat, the master detects the version mismatch and marks the replica as stale.
+
+</ThinkFirst>
+
 ## Stale replica detection
 
 A ChunkServer that was down during a mutation will have a stale chunk replica. GFS detects this using **chunk version numbers**:
@@ -78,3 +90,15 @@ Stale replicas are excluded from client reads and mutations. They are eventually
 :::warning
 Clients may still **briefly read stale data** from cached chunk locations pointing to a stale replica. However, because GFS workloads are append-dominant, a stale replica typically returns a **premature end-of-chunk** rather than incorrect data -- the client sees less data, not wrong data. This is a deliberate consistency tradeoff.
 :::
+
+<Quiz
+  question="What would happen if GFS placed all three replicas of a chunk on the same rack instead of spreading them across different racks?"
+  options={[
+    "Write latency would decrease but a single rack failure (e.g., top-of-rack switch dying) would make the chunk completely unavailable",
+    "The system would be more fault-tolerant because replicas are physically closer together",
+    "The master would need less metadata to track replica locations",
+    "Read performance would decrease because clients can only read from one rack"
+  ]}
+  correctIndex={0}
+  explanation="Cross-rack placement is a deliberate trade-off: writes are slower because data must travel across rack switches, but the system survives entire rack failures. If all replicas are on the same rack and the rack's network switch dies, all three replicas become unreachable simultaneously, making the chunk unavailable until the rack recovers. GFS accepts higher write latency to guarantee rack-level fault tolerance."
+/>

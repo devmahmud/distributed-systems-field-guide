@@ -5,6 +5,12 @@ sidebar_position: 69
 
 How do you organize petabytes of structured data so that any cell is accessible with a single lookup? Traditional relational databases use a two-dimensional model -- row ID plus column name. BigTable adds two more dimensions: **column families** and **timestamps**. This four-dimensional design is what makes BigTable a sparse, distributed, persistent, multidimensional, sorted map.
 
+<ThinkFirst question="A relational database identifies a cell by row ID and column name -- two dimensions. If you need to store multiple versions of the same cell and group columns for access control, what additional dimensions would you add to the data model?">
+
+Adding a **timestamp** dimension lets you store multiple versions of each cell without overwriting previous values, enabling snapshot reads and historical queries. Adding a **column family** dimension lets you group related columns for access control, storage locality, and independent garbage collection -- treating column families as schema while individual columns remain dynamic.
+
+</ThinkFirst>
+
 ## Two dimensions vs. four dimensions
 
 Traditional databases identify every cell by its row ID and column name:
@@ -111,3 +117,13 @@ BigTable supports two per-column-family garbage-collection policies for automati
 :::tip[Interview angle]
 Versioning via timestamps is a BigTable concept that directly influenced Cassandra and HBase. In an interview, connect this to the broader pattern: storing multiple versions avoids the need for locks during reads, since readers always see a consistent snapshot. This is the same principle behind MVCC in traditional databases.
 :::
+
+<Quiz
+  question="What would happen if BigTable used secondary indexes on columns instead of relying solely on the row key for lookups?"
+  options={[
+    { text: "Read performance would improve because queries could skip full-table scans.", explanation: "Secondary indexes would help individual queries but introduce significant write amplification -- every mutation must now update both the primary data and all affected indexes across a distributed system." },
+    { text: "Write throughput would drop significantly because every mutation would need to update both the primary data and the secondary indexes across distributed nodes, and maintaining index consistency at scale would add coordination overhead.", correct: true, explanation: "This is exactly why BigTable avoids secondary indexes. In a system handling petabytes across thousands of machines, the write amplification and distributed coordination cost of maintaining secondary indexes would undermine the system's core performance goals. Instead, BigTable pushes this responsibility to row key design." },
+    { text: "There would be no meaningful impact since indexes are just metadata.", explanation: "Indexes are not free -- they are additional data structures that must be stored, replicated, and kept consistent with the primary data. At BigTable's scale, this cost is substantial." },
+    { text: "BigTable would become a relational database.", explanation: "Adding secondary indexes alone does not make a system relational. Relational databases also provide joins, foreign keys, and ACID transactions across rows -- none of which BigTable offers." },
+  ]}
+/>

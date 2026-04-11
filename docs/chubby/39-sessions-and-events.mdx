@@ -5,6 +5,12 @@ sidebar_position: 39
 
 What happens when the network between a client and the Chubby master goes silent for 30 seconds? Does the client lose all its locks? Does it keep operating on stale data? Chubby's session and lease protocol defines exactly when a client's state is valid -- and what happens when it isn't.
 
+<ThinkFirst question="A client holds locks and cached data in Chubby. The network goes silent for 30 seconds. Should the client immediately assume its locks are lost, or should it wait? How would you design the session lifecycle to handle this uncertainty?">
+
+Introduce a grace period -- when the client's local lease expires without a KeepAlive response, it flushes its cache (since it can't trust cached data) but waits an additional period (e.g., 45 seconds) before declaring the session dead. If a new master is elected or the network recovers within the grace period, the session continues without losing locks. This trades a brief period of uncertainty for much higher session survival rate during transient failures.
+
+</ThinkFirst>
+
 ## What is a Chubby session?
 
 A session is the relationship between a Chubby cell and a single client. All of a client's handles, locks, and cached data are valid **only as long as its session is valid**.
@@ -116,3 +122,13 @@ sequenceDiagram
 :::warning
 The 45-second grace period is not infinite. Applications must handle session expiry: re-acquire locks, re-read state, and re-register for events. Designing your application to recover from Chubby session loss is critical -- Google learned this the hard way when developers assumed Chubby would always be available (see [Scaling Chubby](/docs/chubby/scaling-chubby)).
 :::
+
+<Quiz
+  question="What would happen if Chubby reduced its grace period from 45 seconds to 0 seconds (no grace period at all)?"
+  options={[
+    { text: "Session reliability would improve because stale sessions would be cleaned up faster.", explanation: "Without a grace period, every brief network hiccup or master election would cause session expiry. Clients would lose all their locks and cached data on every transient failure, even ones that resolve in seconds." },
+    { text: "Every master failover or brief network hiccup would cause mass session expiry across all connected clients, forcing them to re-acquire locks, re-read state, and re-register for events -- creating a thundering herd that could overwhelm the new master.", correct: true, explanation: "The grace period exists precisely to absorb transient failures. Master elections in Paxos-based systems typically complete in seconds. A 0-second grace period means sessions expire during every election, causing cascading failures as thousands of clients simultaneously reconnect, re-acquire locks, and re-read state. The 45-second grace period covers most failovers, allowing sessions to survive transparently." },
+    { text: "There would be minimal impact because master elections are rare.", explanation: "While master elections are infrequent, even a single election without a grace period would cause all active sessions to expire simultaneously. At Google's scale with 90,000+ clients per cell, this would be a major disruption." },
+    { text: "Clients would simply reconnect to the new master instantly.", explanation: "Reconnecting is not the problem -- re-acquiring locks, re-reading state, and re-registering for events is. Without the grace period, all of this work must happen on every transient failure, creating unnecessary load and disruption." },
+  ]}
+/>

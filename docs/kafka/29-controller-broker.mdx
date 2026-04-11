@@ -5,6 +5,12 @@ sidebar_position: 29
 
 Within a Kafka cluster, one broker is elected as the **Controller** -- the cluster-wide leader responsible for administrative coordination. This is the [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) pattern applied at the cluster level.
 
+<ThinkFirst question="In a cluster of multiple brokers, someone needs to make cluster-wide decisions like assigning partition leaders and detecting failures. What would go wrong if every broker tried to make these decisions independently?">
+
+Without a single coordinator, multiple brokers could assign conflicting leaders to the same partition, leading to split-brain scenarios with data inconsistency. Kafka solves this by electing one broker as the Controller, which is solely responsible for administrative tasks like partition leader assignment, topic management, and failure detection.
+
+</ThinkFirst>
+
 ## What the Controller does
 
 | Responsibility | Detail |
@@ -14,6 +20,12 @@ Within a Kafka cluster, one broker is elected as the **Controller** -- the clust
 | **Broker health monitoring** | Detects broker failures and triggers failover |
 | **Leader election** | When a broker dies, reassigns its partition leadership to ISR members |
 | **Metadata propagation** | Communicates partition leadership changes to all brokers |
+
+<ThinkFirst question="If only one broker is the controller, what happens when it becomes temporarily unresponsive (say, due to a long garbage collection pause)? The cluster elects a new controller -- but then the old one wakes up. Now you have two brokers both believing they are the controller. What kind of inconsistencies could this cause, and how might you prevent them?">
+
+Two controllers issuing conflicting commands could assign different leaders to the same partition, causing data loss or corruption. Kafka prevents this with epoch numbers (generation clock): each new controller gets a higher epoch, and brokers reject any command from a controller with a stale epoch, effectively fencing the zombie controller.
+
+</ThinkFirst>
 
 ## Split-brain: the zombie controller problem
 
@@ -37,3 +49,15 @@ When the zombie controller (epoch 1) tries to issue commands, every broker has a
 :::tip[Interview angle]
 Controller broker + split-brain + epoch numbers is a complete story for "How does Kafka handle controller failures?" Walk through: (1) controller dies or pauses, (2) new controller elected with higher epoch, (3) old controller wakes up, (4) its commands are rejected because brokers have seen the higher epoch. This shows you understand both the problem and the solution.
 :::
+
+<Quiz
+  question="A Kafka cluster has a controller with epoch 5. A GC pause makes it unresponsive, and a new controller is elected with epoch 6. The old controller wakes up and tries to reassign Partition 3's leader. What happens?"
+  options={[
+    "The reassignment succeeds because the old controller still has a valid ZooKeeper session.",
+    "Both controllers' commands are accepted, causing a split-brain with two leaders for Partition 3.",
+    "Brokers reject the old controller's command because they have already seen epoch 6, and the zombie controller eventually discovers it has been superseded.",
+    "ZooKeeper blocks the old controller's command before it reaches any broker."
+  ]}
+  correct={2}
+  explanation="Epoch numbers are the key defense against split-brain. Every broker tracks the highest epoch it has seen. When the zombie controller (epoch 5) sends a reassignment command, every broker compares the epoch and rejects it because they have already accepted commands from epoch 6. The zombie controller eventually contacts ZooKeeper or another broker, discovers the higher epoch, and steps down gracefully. This is a classic application of the generation clock / fencing token pattern."
+/>

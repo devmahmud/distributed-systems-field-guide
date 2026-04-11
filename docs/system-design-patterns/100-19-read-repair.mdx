@@ -5,6 +5,12 @@ sidebar_position: 100
 
 A node was down for an hour. It missed several writes. [Hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff) delivered some of them, but not all (maybe the hint window expired). Now the node is back up and serving reads -- with stale data. How do you detect and fix this, without running a separate repair process?
 
+<ThinkFirst question="You're already reading from multiple replicas to satisfy a quorum. Some replicas have stale data. Instead of running a separate repair process, how could you fix the stale replicas using the data you already have from the read operation?">
+
+Compare the responses from the replicas during the read. If they disagree, determine the newest version and push it to any replicas that had stale data. This "repair during read" is essentially free -- you already fetched the data from multiple replicas, so the comparison adds minimal overhead. The repair happens asynchronously after returning the correct result to the client.
+
+</ThinkFirst>
+
 ## Background
 
 In eventually consistent systems, replicas can drift apart. Hinted handoff handles short-term failures, but it's not comprehensive -- hints can be lost, expire, or cover only a subset of missed writes. You need another mechanism to detect and fix stale replicas, ideally without adding a separate background process.
@@ -59,3 +65,13 @@ These three mechanisms form a layered defense: hinted handoff catches most tempo
 :::tip[Interview angle]
 Read repair is the answer to "How do you fix stale replicas without a separate repair process?" The key insight: since you're already reading from multiple replicas for quorum, compare them and fix discrepancies on the spot. Mention it alongside hinted handoff and Merkle trees as three complementary anti-entropy mechanisms -- interviewers love seeing you understand the layered approach.
 :::
+
+<Quiz
+  question="Read repair only fixes data that is actively being read. What problem does this create for data that is written once and rarely accessed again (cold data)?"
+  options={[
+    { text: "No problem -- cold data doesn't change, so it can't become stale.", explanation: "Cold data can become stale if a replica was down when the write happened and wasn't repaired by hinted handoff. The data exists on some replicas but not all, and since no one reads it, read repair never triggers." },
+    { text: "Cold data on stale replicas may remain inconsistent indefinitely, because read repair is lazy and only triggers on access. Without a proactive background mechanism like Merkle tree anti-entropy, stale cold data is never detected or repaired.", correct: true, explanation: "This is exactly why Merkle trees exist as the third layer of anti-entropy. Read repair handles hot data efficiently (frequently-read data gets repaired quickly). But cold data may sit on stale replicas for months without being accessed. Merkle tree-based repair proactively scans all data in the background, detecting and fixing divergence regardless of access patterns." },
+    { text: "Probabilistic read repair handles this by randomly selecting cold data to check.", explanation: "Probabilistic read repair reduces the overhead of read repair by only running it on a percentage of reads. It does not proactively check data that isn't being read at all. If no reads happen, probabilistic read repair never triggers." },
+    { text: "Cold data would be automatically deleted by garbage collection.", explanation: "Garbage collection removes obsolete versions or tombstoned data, not stale replicas. A stale replica with an old version of cold data is not garbage -- it's a valid but outdated copy that needs to be updated." },
+  ]}
+/>

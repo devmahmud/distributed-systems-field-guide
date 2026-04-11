@@ -5,6 +5,12 @@ sidebar_position: 15
 
 Cassandra's most powerful feature is **tunable consistency** -- you choose per-query how many replicas must participate before an operation is considered successful.
 
+<ThinkFirst question="Cassandra lets you choose consistency per query. If you write with QUORUM and read with ONE, do you get strong consistency? Why or why not?">
+
+No. Strong consistency requires R + W > N (replicas). With N=3, QUORUM writes need W=2 acknowledgments, and ONE reads need R=1. Since R + W = 3, which is not greater than N=3, there is a window where a read could hit the one replica that has not yet received the write. You need QUORUM for both reads and writes (2 + 2 > 3) to guarantee strong consistency.
+
+</ThinkFirst>
+
 ## Write consistency levels
 
 | Level | Nodes that must acknowledge | Trade-off |
@@ -79,6 +85,12 @@ sequenceDiagram
 
 If digests don't match, replicas are out of sync. The coordinator reads full data from all replicas, returns the latest to the client, and triggers **[read repair](/docs/system-design-patterns/100-19-read-repair)**.
 
+<ThinkFirst question="During a QUORUM read, the coordinator sends a full data request to one replica and digest requests to others. Why not send full data requests to all replicas?">
+
+Sending full data to all replicas would waste network bandwidth. The digest (a small checksum) is enough to verify whether replicas agree. Only when digests disagree does the coordinator fetch full data from all replicas to determine the latest version and trigger read repair. This optimization keeps the common case (replicas in sync) fast and lightweight.
+
+</ThinkFirst>
+
 ### Read repair in Cassandra
 
 ```mermaid
@@ -107,3 +119,13 @@ sequenceDiagram
 :::tip[Interview angle]
 Present the R + W > N formula, show how different consistency combinations achieve different guarantees, then mention read repair as the mechanism that gradually fixes inconsistencies. This shows you understand both the theoretical guarantee and the practical repair mechanism.
 :::
+
+<Quiz
+  question="Your cluster has RF=3. You write with consistency level ALL and read with consistency level ONE. A node goes down right after a write is acknowledged. What happens to subsequent reads for that key?"
+  options={[
+    { text: "Reads always return the latest value because ALL writes guarantee every replica has the data.", correct: true, explanation: "Since ALL requires every replica to acknowledge the write before success, all three replicas have the latest value at the time of acknowledgment. Even with one node down, the remaining two both have the latest data, so a ONE read from either will return the correct value." },
+    { text: "Reads may return stale data because ONE reads only contact a single node that might not have the update.", explanation: "With ALL writes, every replica confirmed the write before the client got an acknowledgment. There is no replica with stale data for that write." },
+    { text: "Reads fail because Cassandra cannot serve data when a replica is down.", explanation: "ONE consistency only requires a single replica to respond. With two out of three nodes still up, reads succeed." },
+    { text: "Reads return the latest value, but only if the coordinator happens to pick the right replica.", explanation: "Since ALL writes ensure every replica has the data, any replica the coordinator picks will have the latest value. There is no 'right' or 'wrong' replica to contact." },
+  ]}
+/>

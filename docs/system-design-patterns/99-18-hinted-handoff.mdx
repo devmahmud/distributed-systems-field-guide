@@ -5,6 +5,12 @@ sidebar_position: 99
 
 Node C is supposed to receive a replica of a write, but it's down. Do you fail the write? In a system that prioritizes availability, the answer is no -- you find another node to temporarily hold the data and forward it to Node C when it recovers.
 
+<ThinkFirst question="A write should be replicated to Nodes A, B, and C. Node C is temporarily down. You don't want to fail the write or wait for Node C. How would you ensure the data eventually reaches Node C without losing it?">
+
+Have another healthy node accept the write on Node C's behalf and store a "hint" -- a note saying "this data belongs to Node C, deliver it when C comes back." The hinting node periodically checks if Node C has recovered and forwards the data when it does. This decouples "accepting a write" from "delivering it to the right place," keeping the system available during temporary failures.
+
+</ThinkFirst>
+
 ## Background
 
 In a replicated system using [quorum](/docs/system-design-patterns/84-3-quorum) writes, a write is successful as long as enough replicas acknowledge it. But what happens to the replicas that are temporarily unavailable? If a node is down for a few minutes (network blip, restart, GC pause), you don't want to:
@@ -60,3 +66,13 @@ This combination is how Dynamo achieves its "always writeable" guarantee -- no m
 :::tip[Interview angle]
 Hinted handoff answers: "What happens to writes when a replica is temporarily down?" It's the first line of defense for temporary failures. For *long-term* divergence, you need [read repair](/docs/system-design-patterns/100-19-read-repair) (lazy, during reads) and [Merkle trees](/docs/system-design-patterns/101-20-merkle-trees) (proactive, in the background). Show the interviewer you understand all three as a layered anti-entropy strategy.
 :::
+
+<Quiz
+  question="In Dynamo, a node is down for 3 days. Hinted handoff has a hint window of 1 hour. What data does the node miss when it comes back?"
+  options={[
+    { text: "No data is missed because other nodes hold all the hints.", explanation: "Hints are only stored during the hint window (1 hour). After that, the hinting node stops accepting new hints for the downed node. Writes during the remaining 47 hours have no hints stored anywhere." },
+    { text: "The node misses all writes from hours 2 through 72, because hinted handoff only covers the first hour. The remaining divergence must be repaired through read repair (for frequently accessed data) and Merkle tree anti-entropy (for all remaining data).", correct: true, explanation: "This illustrates why hinted handoff alone is not sufficient. It handles short outages efficiently, but long outages create gaps that require other anti-entropy mechanisms. Read repair fixes stale data as it's accessed. Merkle trees proactively detect and sync all remaining differences in the background. Together, these three mechanisms form a layered defense." },
+    { text: "Dynamo would not allow the node to rejoin the cluster after 3 days.", explanation: "Dynamo does allow nodes to rejoin after extended outages. The gossip protocol detects the returning node, and anti-entropy mechanisms (read repair, Merkle trees) synchronize its data with the rest of the cluster." },
+    { text: "The coordinator would have replicated all writes to another node permanently.", explanation: "In sloppy quorum, writes go to temporary custodians when the designated node is down. But hints expire after the hint window. After that, the coordinator writes to other nodes in the preference list without storing hints, meaning there's no mechanism to forward those writes to the recovering node." },
+  ]}
+/>

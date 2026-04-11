@@ -7,6 +7,12 @@ A node hasn't sent a [heartbeat](/docs/system-design-patterns/90-9-heartbeat) in
 
 What if, instead of a binary yes/no, you could get a **probability** that the node is down?
 
+<ThinkFirst question="Node A's heartbeats typically arrive every 1 second. Node B's heartbeats typically arrive every 3 seconds (because it's across a slow WAN). Using the same fixed 5-second timeout for both, what problem do you create?">
+
+Node A going 5 seconds without a heartbeat is extremely unusual (5x its normal interval) and likely means failure. But Node B going 5 seconds is only slightly unusual (1.7x its normal interval) and is probably just normal network jitter. A fixed timeout either misses real failures on Node B (if set too high) or creates false alarms on Node B (if set based on Node A's patterns). What you need is an adaptive detector that learns what "normal" means for each individual node.
+
+</ThinkFirst>
+
 ## Background
 
 Traditional failure detection uses a fixed timeout: if no heartbeat arrives within T seconds, the node is declared dead. The problem is choosing T:
@@ -62,3 +68,13 @@ The Akka actor framework uses Phi Accrual for failure detection in its cluster m
 :::tip[Interview angle]
 If an interviewer asks "How do you detect node failures?", start with [heartbeat](/docs/system-design-patterns/90-9-heartbeat) as the basic mechanism, then mention Phi Accrual as the sophisticated version. The key phrase: "Instead of a fixed timeout, we use an adaptive failure detector that learns from historical heartbeat patterns and outputs a suspicion level rather than a binary alive/dead signal."
 :::
+
+<Quiz
+  question="Cassandra uses Phi Accrual with a default threshold of phi > 8. What would happen if you lowered the threshold to phi > 1?"
+  options={[
+    { text: "Failure detection would improve because the system reacts faster.", explanation: "phi = 1 means roughly a 10% chance the node is still alive. Declaring a node dead when there's a 10% chance it's alive means approximately 1 in 10 failure declarations will be false positives -- marking healthy nodes as dead." },
+    { text: "Nodes experiencing normal network jitter would be frequently marked as dead (since phi > 1 means only ~90% confidence), triggering unnecessary data migration, rebalancing, and recovery work that destabilizes the cluster.", correct: true, explanation: "At phi > 1, the system declares nodes dead with only 90% confidence. In a large cluster, this means many healthy-but-slightly-slow nodes are constantly being marked dead and then recovered (flapping). Each false detection triggers expensive operations: data re-replication, token reassignment, and streaming. The default threshold of phi > 8 (~99.99999% confidence) virtually eliminates false positives while still detecting real failures within seconds." },
+    { text: "There would be no noticeable difference because phi values are rarely between 1 and 8.", explanation: "Phi values between 1 and 8 are common during normal network operation. A brief network congestion event or GC pause can easily push phi to 2-5 temporarily. The threshold determines how much of this normal variation is treated as failure." },
+    { text: "The system would use more CPU for the probability calculations.", explanation: "Phi computation is lightweight regardless of the threshold. The threshold is just a comparison against the computed phi value. The cost of false positives (unnecessary data migration) far outweighs any difference in computation cost." },
+  ]}
+/>

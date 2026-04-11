@@ -5,6 +5,12 @@ sidebar_position: 65
 
 A cold-start recovery of a NameNode on a large cluster can take **30 minutes or more** -- loading the FsImage, replaying the EditLog, and receiving block reports from every DataNode. During that window, the entire cluster is offline. Planned maintenance creates the same problem. HDFS High Availability (HA) eliminates this downtime by keeping a hot standby ready to take over in seconds.
 
+<ThinkFirst question="A cold-start NameNode recovery can take 30+ minutes. What would you need to keep a second NameNode 'warm' and ready to take over in seconds? Consider what state must be synchronized continuously.">
+
+The Standby NameNode must continuously replay the Active's EditLog entries as they are written, so its metadata is always current. It must also receive block reports from all DataNodes, since block-to-DataNode mappings are kept in memory and not persisted to the EditLog. With both the namespace metadata and block locations synchronized, the Standby can take over in seconds rather than replaying an entire EditLog and waiting for block reports from scratch.
+
+</ThinkFirst>
+
 ## HDFS high availability architecture
 
 HDFS HA runs two (or more) NameNodes in an **Active-Standby** configuration:
@@ -64,6 +70,12 @@ Each NameNode runs a **ZKFailoverController (ZKFC)** -- a lightweight ZooKeeper 
 HDFS HA is a textbook example of the [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) pattern with ZooKeeper-based leader election. Walk through it in order: Active NameNode holds a ZooKeeper ephemeral znode, Standby watches it, znode disappears on failure, Standby claims leadership. Then immediately bring up fencing -- because leader election alone does not prevent split-brain.
 :::
 
+<ThinkFirst question="Leader election alone is not enough for safe failover. If the Active NameNode appears down (missed heartbeats) and the Standby promotes itself, but the old Active is actually still running behind a slow network, two NameNodes think they are the leader. How do you prevent this split-brain?">
+
+You must fence the old Active before promoting the new one. HDFS uses two fencing techniques: resource fencing (revoking the old Active's access to the shared EditLog storage) and node fencing / STONITH (physically powering off the old Active node). Without fencing, both NameNodes could simultaneously issue conflicting metadata updates, corrupting the file system irreversibly.
+
+</ThinkFirst>
+
 ## Failover and fencing
 
 ### Graceful failover
@@ -92,3 +104,15 @@ Fencing is a must-know concept for any system with leader election. The sequence
 :::
 
 To learn more about automatic failover, see the [Apache documentation](https://hadoop.apache.org/docs/current/hadoop-project-dist/hadoop-hdfs/HDFSHighAvailabilityWithQJM.html#Automatic_Failover).
+
+<Quiz
+  question="What would happen if HDFS HA performed failover without fencing the old Active NameNode?"
+  options={[
+    "The old Active would gracefully shut down once it detects the new Active",
+    "Two NameNodes could simultaneously issue conflicting metadata updates (e.g., allocating the same block to different files), corrupting the file system's metadata irreversibly",
+    "DataNodes would refuse requests from both NameNodes until one is confirmed as the leader",
+    "The Quorum Journal Manager would reject writes from the old Active"
+  ]}
+  correctIndex={1}
+  explanation="Without fencing, the old Active NameNode might still be running behind a network partition, believing it is the rightful leader. Both NameNodes could write conflicting entries to the EditLog, allocate overlapping blocks, or approve incompatible file operations. This split-brain scenario corrupts the metadata that maps files to blocks -- a catastrophic failure. Fencing (either revoking storage access or physically power-cycling the old Active via STONITH) guarantees that only one NameNode can modify shared state at any time."
+/>

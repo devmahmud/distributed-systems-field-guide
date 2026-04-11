@@ -5,6 +5,12 @@ sidebar_position: 36
 
 What happens when a Chubby cell boots up, a client connects for the first time, or an application needs to elect a leader? This section walks through the operational mechanics.
 
+<ThinkFirst question="Multiple application instances need to elect exactly one leader. How would you implement this using a lock service, and what happens if the elected leader crashes?">
+
+Each candidate attempts to acquire an exclusive lock on a designated file. The first to succeed becomes the leader and writes its identity into the file. If the leader crashes, its session lease expires, the lock is automatically released, and another candidate acquires it. The key challenge is the "zombie leader" problem -- the old leader may still be issuing commands while the new leader takes over. This requires sequencers (fencing tokens) to reject stale commands.
+
+</ThinkFirst>
+
 ## Service initialization
 
 When a Chubby cell starts:
@@ -104,3 +110,13 @@ Main() \{
 :::warning
 Leader election with locks requires careful handling of the "zombie leader" problem. If an old leader's session expires but it hasn't realized it yet, it may still issue commands. Chubby addresses this with **sequencers** and **lock-delay** (covered in [Locks, Sequencers, and Lock-delays](/docs/chubby/locks-sequencers-and-lock-delays)) -- the same concept as [Fencing](/docs/system-design-patterns/94-13-fencing) tokens.
 :::
+
+<Quiz
+  question="In Chubby's leader election, what would happen if a client's network connection drops for 30 seconds but the client process continues running and issuing commands to worker nodes?"
+  options={[
+    { text: "The client would automatically reconnect and continue as leader.", explanation: "If the 30-second gap exceeds the session lease plus the grace period, the session expires and the lock is released. Another candidate may have already become the new leader. The old client cannot simply resume leadership." },
+    { text: "Worker nodes would reject the old leader's commands because its sequencer (fencing token) has a stale lock generation number, preventing split-brain even though the old leader doesn't know it's been replaced.", correct: true, explanation: "This is exactly why sequencers exist. Every command from the leader carries a sequencer containing the lock generation number. When a new leader acquires the lock, the generation number increments. Workers validate the sequencer with Chubby and reject commands from the stale leader. The old leader eventually discovers it has been replaced when its own Chubby calls fail." },
+    { text: "Chubby would keep the lock held because the client process is still alive.", explanation: "Chubby tracks sessions via KeepAlive messages, not process liveness. If KeepAlives cannot reach the master (due to network issues), the session lease expires regardless of whether the client process is running." },
+    { text: "Both leaders would operate simultaneously until the old one's lease expires.", explanation: "While there is a brief window where two leaders might coexist, sequencers prevent the old leader from doing any damage. Workers validate sequencers before executing commands, so the old leader's commands are rejected immediately -- not after some timeout." },
+  ]}
+/>

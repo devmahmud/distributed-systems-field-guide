@@ -5,6 +5,12 @@ sidebar_position: 52
 
 What happens when hundreds of MapReduce workers need to write results to the same output file concurrently? Random writes would require external locking and serialization. GFS solves this with **record append** -- a first-class operation that lets multiple clients append to the same file atomically, without coordination among themselves.
 
+<ThinkFirst question="Why is a regular write (where the client specifies the offset) problematic when hundreds of clients write to the same file concurrently?">
+
+If two clients both write at the same offset simultaneously, their data overwrites each other, producing a region containing mixed fragments from both -- an undefined, inconsistent state. With record append, **GFS chooses the offset**, so it can serialize appends without clients needing to coordinate. Each append is written as an atomic, contiguous byte sequence, eliminating the race condition entirely.
+
+</ThinkFirst>
+
 ## Record append vs. random write
 
 | Property | Random write | Record append |
@@ -46,3 +52,15 @@ At-least-once means applications **must** handle duplicates. Google's approach: 
 :::tip[Interview angle]
 "Why at-least-once instead of exactly-once?" is a classic distributed systems question. Exactly-once requires either two-phase commit (expensive, blocks on failure) or idempotent operations with deduplication at the storage layer (complex). GFS chose the simplest approach: guarantee atomicity, accept duplicates, let applications deduplicate. This is the same philosophy behind Kafka's at-least-once delivery and many message queue systems. Always discuss the tradeoff between system complexity and application complexity.
 :::
+
+<Quiz
+  question="What would happen if GFS tried to provide exactly-once append semantics instead of at-least-once?"
+  options={[
+    "Performance would improve because there are no duplicate records to filter out",
+    "The system would need two-phase commit or a deduplication layer at the storage level, significantly increasing complexity and reducing throughput under failures",
+    "Applications would be simpler because they wouldn't need to handle duplicates",
+    "Network bandwidth usage would decrease"
+  ]}
+  correctIndex={1}
+  explanation="Exactly-once semantics in a replicated system requires either two-phase commit (which blocks all participants if any one fails) or built-in deduplication at the storage layer (which requires tracking every write and adds significant overhead). GFS chose at-least-once because it keeps the storage system simple and fast, pushing deduplication responsibility to applications that have the domain context to do it efficiently via record IDs and checksums."
+/>

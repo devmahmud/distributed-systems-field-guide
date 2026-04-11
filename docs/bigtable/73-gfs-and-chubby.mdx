@@ -5,6 +5,12 @@ sidebar_position: 73
 
 BigTable does not implement its own storage layer or its own distributed coordination. Instead, it delegates these problems to two specialized systems: **GFS** for storage and **Chubby** for coordination. This layered design is a powerful architectural pattern -- each system solves one problem well.
 
+<ThinkFirst question="BigTable needs durable, replicated storage and distributed coordination (master election, service discovery). Should it build these capabilities itself, or delegate them to specialized systems? What are the trade-offs?">
+
+Delegating to specialized systems (GFS for storage, Chubby for coordination) follows the separation of concerns principle. BigTable focuses on its core value -- the data model and tablet management -- while getting battle-tested storage and consensus for free. The trade-off is a hard dependency: if Chubby is unavailable, BigTable becomes unavailable too. But building consensus and replication into BigTable would duplicate complex, error-prone logic that GFS and Chubby have already solved.
+
+</ThinkFirst>
+
 ## GFS
 
 [GFS](/docs/gfs/google-file-system-introduction) is Google's distributed file system, purpose-built for large data-intensive workloads.
@@ -75,3 +81,13 @@ flowchart TD
 :::tip[Interview angle]
 BigTable's reliance on Chubby illustrates the **separation of concerns** principle in distributed systems. Rather than embedding consensus into BigTable, Google built one lock service (Chubby) and reused it across BigTable, GFS, and MapReduce. When asked about coordination in a system design interview, propose a similar pattern: use a dedicated coordination service (ZooKeeper, etcd, Chubby) rather than baking consensus into every component.
 :::
+
+<Quiz
+  question="What would happen if Chubby experienced a prolonged outage (say, 30 minutes) while BigTable was serving production traffic?"
+  options={[
+    { text: "BigTable would continue operating normally because data reads and writes go directly to tablet servers.", explanation: "While existing reads/writes to already-located tablets might continue briefly, BigTable cannot assign new tablets, discover new tablet servers, perform master election, or look up tablet locations without Chubby. The system would progressively degrade." },
+    { text: "Only metadata operations (creating tables, adding column families) would be affected.", explanation: "Chubby is used for far more than metadata operations. It handles master election, tablet server discovery, bootstrap location, and schema storage. Losing Chubby impacts the entire control plane." },
+    { text: "BigTable would become unavailable because it cannot perform master election, tablet server discovery, or tablet location lookups without Chubby -- this is a deliberate trade-off for strong coordination guarantees.", correct: true, explanation: "BigTable's total dependency on Chubby means it inherits Chubby's availability characteristics. If the master fails during a Chubby outage, no new master can be elected. If tablet servers fail, their tablets cannot be reassigned. This is a conscious design choice: BigTable gets strong coordination guarantees but couples its availability to Chubby's." },
+    { text: "BigTable would automatically fall back to peer-to-peer coordination like Dynamo.", explanation: "BigTable has no peer-to-peer coordination mode. It is fundamentally designed around centralized coordination via Chubby. There is no fallback mechanism for Chubby unavailability." },
+  ]}
+/>
