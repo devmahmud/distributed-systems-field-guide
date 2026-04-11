@@ -61,3 +61,18 @@ Each pattern page includes **Examples** showing which real systems use it. Here'
 | Lease | | | | | ✔ | ✔ | ✔ |
 
 Notice how the same patterns appear in system after system. That's the whole point -- **learn the pattern once, recognize it everywhere**.
+
+## Quick review: do you know these patterns?
+
+<Flashcard cards={[
+  { front: "How do you distribute data across nodes so that adding/removing a node moves minimal keys?", back: "Consistent Hashing — map both data and nodes onto a ring. Only neighboring keys move when the ring changes. Used by Dynamo and Cassandra." },
+  { front: "How do you ensure data consistency without waiting for every single replica?", back: "Quorum — require R + W > N. The overlap guarantees every read sees at least one copy of the latest write. Used by Dynamo, Cassandra, Chubby." },
+  { front: "How do you survive crashes without losing data that was in memory?", back: "Write-ahead Log (WAL) — write every change to an append-only log before applying it. Replay the log on restart. Used by Cassandra, Kafka, GFS, HDFS, BigTable." },
+  { front: "How do you track causal ordering when multiple nodes write concurrently?", back: "Vector Clocks — a (node, counter) pair per node. Compare clocks to detect whether versions are sequential or concurrent. Used by Dynamo." },
+  { front: "How do you spread information across a cluster without a central coordinator?", back: "Gossip Protocol — each node tells one random peer per round. Information propagates exponentially in O(log N) rounds. Used by Dynamo and Cassandra." },
+  { front: "How do you quickly check if data might exist in a file without reading from disk?", back: "Bloom Filters — a probabilistic bit-array structure. Never false negatives, small false-positive rate. Used by BigTable and Cassandra." },
+  { front: "How do you prevent a failed node from holding a resource forever?", back: "Lease — a lock with a built-in expiration time. If the holder crashes, the lease expires and the resource is freed. Used by GFS, HDFS, Chubby." },
+  { front: "How do you handle writes meant for a temporarily downed node?", back: "Hinted Handoff — another node temporarily accepts the write and stores a hint. When the target recovers, the data is forwarded. Used by Dynamo and Cassandra." },
+  { front: "How do you efficiently find which records differ between two replicas?", back: "Merkle Trees — a binary tree of hashes. Compare root hashes, recurse into differing subtrees. Finds exact differences with O(log N) comparisons. Used by Dynamo." },
+  { front: "In the presence of a network partition, what must a distributed system choose between?", back: "CAP Theorem — choose Consistency or Availability. Partitions are inevitable, so it's really 'C or A during failures.' Dynamo chose A, BigTable chose C." },
+]} />

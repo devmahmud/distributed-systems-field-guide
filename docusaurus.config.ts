@@ -2,16 +2,13 @@ import type * as Preset from '@docusaurus/preset-classic';
 import type { Config } from '@docusaurus/types';
 import { themes as prismThemes } from 'prism-react-renderer';
 
-// This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
-
 const config: Config = {
-  title: 'Grokking Advanced System Design',
-  tagline: 'Course: distributed systems and design patterns',
+  title: 'Distributed Systems Field Guide',
+  tagline: 'Master distributed systems through real-world case studies and reusable design patterns',
   favicon: 'img/favicon.ico',
 
-  // Future flags, see https://docusaurus.io/docs/api/docusaurus-config#future
   future: {
-    v4: true, // Improve compatibility with the upcoming Docusaurus v4
+    v4: true,
   },
 
   url: 'https://devmahmud.github.io',
@@ -23,9 +20,12 @@ const config: Config = {
 
   onBrokenLinks: 'throw',
 
-  // Even if you don't use internationalization, you can use this field to set
-  // useful metadata like html lang. For example, if your site is Chinese, you
-  // may want to replace "en" with "zh-Hans".
+  markdown: {
+    mermaid: true,
+  },
+
+  themes: ['@docusaurus/theme-mermaid'],
+
   i18n: {
     defaultLocale: 'en',
     locales: ['en'],
@@ -49,15 +49,17 @@ const config: Config = {
   ],
 
   themeConfig: {
-    // Replace with your project's social card
     image: 'img/docusaurus-social-card.jpg',
     colorMode: {
       respectPrefersColorScheme: true,
     },
+    mermaid: {
+      theme: { light: 'neutral', dark: 'dark' },
+    },
     navbar: {
-      title: 'Advanced System Design',
+      title: 'Distributed Systems Field Guide',
       logo: {
-        alt: 'Course',
+        alt: 'Field Guide',
         src: 'img/logo.svg',
       },
       items: [

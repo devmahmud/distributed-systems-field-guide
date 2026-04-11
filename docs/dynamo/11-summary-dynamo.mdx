@@ -74,6 +74,28 @@ No system is perfect. Dynamo's design has real limitations:
 | **Node communication** | Gossip protocol |
 | **API** | `get(key)`, `put(key, context, object)` |
 
+<DesignChallenge
+  title="Design a distributed session store"
+  scenario="You need to design a distributed session store for a web application with 50 million active users. Sessions must be writable even during network partitions. Stale reads are acceptable for up to 5 seconds. The system handles 100K writes/second across 3 data centers."
+  hints={[
+    "What CAP choice does the 'always writable during partitions' requirement imply?",
+    "How would you partition session data across nodes? What hashing scheme minimizes data movement when nodes join or leave?",
+    "How would you handle concurrent updates to the same session from different data centers?",
+    "What happens when a node goes down mid-write? How do you ensure the data isn't lost?",
+  ]}
+>
+
+**Reference solution using Dynamo's approach:**
+
+- **CAP choice:** AP -- availability and partition tolerance. The "writable during partitions" requirement rules out CP.
+- **Partitioning:** Consistent hashing with virtual nodes. Hash the session ID to determine the owning node. Vnodes ensure even distribution and smooth rebalancing.
+- **Replication:** N=3 across data centers, W=2, R=2. Sloppy quorum so writes succeed even when a designated replica is down.
+- **Conflict resolution:** Since sessions are user-specific, last-write-wins (LWW) with timestamps is acceptable -- concurrent updates to the same session from different DCs are rare, and a 5-second staleness window makes LWW safe.
+- **Failure handling:** Hinted handoff for temporary failures. Merkle trees for background anti-entropy. Read repair on access.
+- **Key difference from Dynamo:** You might skip vector clocks entirely (LWW is simpler and sufficient for sessions), and add a TTL-based expiry so sessions don't live forever.
+
+</DesignChallenge>
+
 ## References and further reading
 
 - [Amazon's Dynamo paper](https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html) -- the original 2007 paper

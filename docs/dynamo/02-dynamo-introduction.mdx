@@ -103,6 +103,22 @@ Dynamo treats both keys and values as opaque byte arrays (typically under 1 MB).
 MD5 produces a uniform distribution of hash values, which means keys get spread evenly across nodes. The specific hash function doesn't matter much -- what matters is that it distributes well and is fast to compute. Dynamo doesn't use MD5 for security, just for distribution.
 :::
 
+<ThinkFirst question="Amazon needs a data store for its shopping cart. The store must always accept writes, even during network partitions or node failures. What trade-off is Amazon implicitly making, and what problems will this create?">
+
+Amazon is choosing **availability over consistency** (an AP system in CAP terms). By always accepting writes, they accept that different nodes may have different versions of the same cart. This creates **conflicting versions** that must be detected (via vector clocks) and resolved (by the application merging the carts). The benefit: no customer ever sees an error when adding to their cart.
+
+</ThinkFirst>
+
+<Quiz
+  question="A Dynamo cluster has N=3, W=2, R=2. One of the three replica nodes goes down. What happens to write operations?"
+  options={[
+    { text: "Writes fail because not all replicas are available", explanation: "Dynamo uses sloppy quorum -- writes go to any W healthy nodes, not necessarily the designated replicas." },
+    { text: "Writes succeed because W=2 healthy nodes can still acknowledge", correct: true, explanation: "Correct. With sloppy quorum, the write goes to 2 healthy nodes (which may include a non-designated node via hinted handoff). When the downed node recovers, the data is forwarded to it." },
+    { text: "Writes are queued until the node recovers", explanation: "Dynamo doesn't queue -- it uses hinted handoff on a different healthy node to maintain availability." },
+    { text: "The system switches to strong consistency mode", explanation: "Dynamo has no such mode switch. It maintains its AP behavior regardless of node status." },
+  ]}
+/>
+
 ## What's next
 
 In the following chapters, we'll walk through Dynamo's architecture piece by piece:

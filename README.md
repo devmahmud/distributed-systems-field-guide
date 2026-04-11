@@ -1,6 +1,6 @@
-# Grokking Advanced System Design
+# Distributed Systems Field Guide
 
-An interview-focused course on distributed systems. Seven real-world systems dissected through 20 reusable design patterns.
+An interactive, interview-focused course on distributed systems. Seven real-world systems dissected through 20 reusable design patterns.
 
 **[Read the course](https://devmahmud.github.io/grokking-the-advanced-system-design-interview/)**
 

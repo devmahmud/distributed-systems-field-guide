@@ -192,8 +192,8 @@ function PatternSection() {
 export default function Home(): ReactNode {
   return (
     <Layout
-      title="Grokking Advanced System Design"
-      description="Distributed systems and design patterns course. Dynamo, Cassandra, Kafka, Chubby, GFS, HDFS, BigTable and 20 reusable design patterns."
+      title="Distributed Systems Field Guide"
+      description="Master distributed systems through real-world case studies (Dynamo, Cassandra, Kafka, BigTable, GFS, HDFS, Chubby) and 20 reusable design patterns."
     >
       <HomepageHeader />
       <main>
