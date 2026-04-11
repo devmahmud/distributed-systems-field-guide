@@ -12,10 +12,10 @@ const config: Config = {
   },
 
   url: 'https://devmahmud.github.io',
-  baseUrl: '/grokking-the-advanced-system-design-interview/',
+  baseUrl: '/distributed-systems-field-guide/',
 
   organizationName: 'devmahmud',
-  projectName: 'grokking-the-advanced-system-design-interview',
+  projectName: 'distributed-systems-field-guide',
   trailingSlash: false,
 
   onBrokenLinks: 'throw',

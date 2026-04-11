@@ -2,7 +2,7 @@
 
 An interactive, interview-focused course on distributed systems. Seven real-world systems dissected through 20 reusable design patterns.
 
-**[Read the course](https://devmahmud.github.io/grokking-the-advanced-system-design-interview/)**
+**[Read the course](https://devmahmud.github.io/distributed-systems-field-guide/)**
 
 ## What's inside
 
