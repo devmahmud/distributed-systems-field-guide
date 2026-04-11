@@ -17,9 +17,17 @@ GFS mitigates this by keeping the master **off the data path**. Clients never re
 
 The master handles only metadata -- the lightweight control plane. All heavy data transfer happens on the separate data plane between clients and ChunkServers.
 
-![GFS's high-level architecture](/img/47-1.png)
-
-_GFS's high-level architecture_
+```mermaid
+flowchart TD
+    Client -->|1. File name,\nchunk index| Master
+    Master -->|2. Chunk handle,\nreplica locations| Client
+    Client -->|3. Data read/write\nchunk handle + byte range| CS1[ChunkServer 1]
+    Client -->|3. Data read/write| CS2[ChunkServer 2]
+    Client -->|3. Data read/write| CS3[ChunkServer 3]
+    Master -.->|HeartBeat| CS1
+    Master -.->|HeartBeat| CS2
+    Master -.->|HeartBeat| CS3
+```
 
 :::tip[Interview angle]
 If an interviewer asks "Why not use multiple masters?", the answer is: GFS chose simplicity. A single master avoids the need for distributed consensus (like [Paxos](https://en.wikipedia.org/wiki/Paxos_\(computer_science\)) or Raft) on metadata operations. The tradeoff is a potential bottleneck, which Google eventually hit at scale -- leading to [Colossus](https://cloud.google.com/blog/products/storage-data-transfer/a-peek-behind-colossus-googles-file-system). In an interview, acknowledge the tradeoff and explain how you'd mitigate it (caching, batching, keeping the master off the data path).

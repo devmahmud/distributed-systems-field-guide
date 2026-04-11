@@ -15,8 +15,22 @@ Dynamo replicates each data item on **N nodes** (where N is the configurable rep
 
 This replication happens **asynchronously** -- the coordinator doesn't wait for all replicas to confirm before acknowledging the write. This is called **optimistic replication**: replicas are not guaranteed to be identical at all times, but they'll converge eventually.
 
-![Replication in consistent hashing](/img/05-01.png)
-_Replication in consistent hashing_
+```mermaid
+flowchart LR
+    subgraph Ring["Consistent Hashing Ring (N=3)"]
+        direction LR
+        S1["Server 1"] --> S2["Server 2"] --> S3["Server 3"] --> S4["Server 4"] --> S5["Server 5"] --> S1
+    end
+
+    K["Key K\nhash → Server 1"] -.-> S1
+    S1 -- "replica 1\n(coordinator)" --> S1store["Store locally"]
+    S1 -- "replica 2" --> S2
+    S1 -- "replica 3" --> S3
+
+    style S1 fill:#4a90d9,color:#fff
+    style S2 fill:#4a90d9,color:#fff
+    style S3 fill:#4a90d9,color:#fff
+```
 
 :::info[Replication factor]
 The replication factor (N) is the number of nodes that store copies of each data item. With N=3, every piece of data exists on 3 different nodes. If one node fails, two others still have the data.
@@ -40,8 +54,25 @@ Dynamo uses a **sloppy quorum** instead: reads and writes go to the first **N he
 2. Server 4 stores the data with a **hint** noting that this data actually belongs on Server 1
 3. When Server 1 recovers, Server 4 forwards the data to it via [hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff)
 
-![Sloppy quorum](/img/05-02.png)
-_Sloppy quorum: when Server 1 is down, Server 4 temporarily takes its place_
+```mermaid
+flowchart LR
+    Client["Client write\n(N=3)"]
+
+    S1["Server 1\n(DOWN)"]
+    S2["Server 2"]
+    S3["Server 3"]
+    S4["Server 4\n(takes over\nfor Server 1)"]
+
+    Client -.->|"intended"| S1
+    Client -->|"write"| S2
+    Client -->|"write"| S3
+    Client -->|"write"| S4
+
+    S4 -->|"hinted handoff\non recovery"| S1
+
+    style S1 fill:#e74c3c,color:#fff,stroke-dasharray: 5 5
+    style S4 fill:#f39c12,color:#fff
+```
 
 ## Hinted handoff: "always writeable"
 

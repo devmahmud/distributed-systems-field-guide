@@ -15,23 +15,17 @@ Imagine a log aggregation service receiving hundreds of log entries per second f
 
 A **messaging system** solves all three by sitting between producers and consumers -- buffering traffic spikes, decoupling components, and persisting messages until they're safely consumed.
 
-## Designing a Distributed Messaging System (video)
-
-<iframe
-  width="720"
-  height="480"
-  src="https://www.youtube.com/embed/pY2HDAvkMUU?si=CLNRyEtrkxVGz31I"
-  title="YouTube video player"
-  frameborder="0"
-  allowfullscreen
-></iframe>
-
 ## What is a messaging system?
 
 A messaging system transfers data between services **asynchronously**. Producers send messages without knowing (or caring) who consumes them. Consumers process messages at their own pace. This **decoupling** is the key architectural benefit.
 
-![Messaging system](/img/22-01.png)
-_Messaging system_
+```mermaid
+flowchart LR
+    P1[Producer 1] --> MS[Messaging System]
+    P2[Producer 2] --> MS
+    MS --> C1[Consumer 1]
+    MS --> C2[Consumer 2]
+```
 
 ## Two messaging models
 
@@ -39,23 +33,43 @@ _Messaging system_
 
 Each message is consumed by **exactly one** consumer. Once consumed, it's removed from the queue. Great for distributing work across multiple workers, but multiple consumers can't read the same message.
 
-![Message queue](/img/22-02.png)
-_Message queue_
+```mermaid
+flowchart LR
+    P1[Producer 1] --> Q[\Queue/]
+    P2[Producer 2] --> Q
+    Q --> C1[Consumer 1]
+    Q --> C2[Consumer 2]
+```
 
-![Message consumption in a message queue](/img/22-03.png)
-_Each message goes to exactly one consumer_
+```mermaid
+flowchart LR
+    Q[\Queue: M1 M2 M3/] -- M1 --> C1[Consumer 1]
+    Q -- M2 --> C2[Consumer 2]
+    Q -- M3 --> C1
+```
 
 ### Publish-subscribe (pub-sub)
 
 Messages are organized into **topics**. Publishers send to a topic; all subscribers to that topic receive every message. Multiple consumers can independently read the same messages.
 
-![Pub-sub messaging system](/img/22-04.png)
-_Pub-sub messaging system_
+```mermaid
+flowchart LR
+    P[Publisher] --> T[Topic]
+    T --> S1[Subscriber 1]
+    T --> S2[Subscriber 2]
+    T --> S3[Subscriber 3]
+```
 
 The messaging system (the **broker**) stores messages, decouples publishers from subscribers, and provides fault tolerance by persisting messages until consumed.
 
-![Message broker](/img/22-05.png)
-_Message broker_
+```mermaid
+flowchart LR
+    P1[Publisher 1] --> B[\Message Broker/]
+    P2[Publisher 2] --> B
+    B --> S1[Subscriber 1]
+    B --> S2[Subscriber 2]
+    B --> S3[Subscriber 3]
+```
 
 :::tip[Why Kafka is different]
 Most messaging systems implement either queue or pub-sub. Kafka implements **both** through consumer groups: a single consumer in a group gets queue behavior, multiple groups get pub-sub behavior. And unlike traditional brokers, Kafka **retains messages** after consumption -- consumers can replay from any point.

@@ -23,9 +23,16 @@ When a Chubby client starts:
 3. If that replica is not the master, it returns the **master's address**.
 4. The client establishes a **session** with the master and sends all subsequent requests to it -- until the master indicates it is no longer the leader or stops responding.
 
-![Chubby high-level architecture](/img/36-01.png)
-
-_Chubby high-level architecture_
+```mermaid
+flowchart TD
+    C["Client"] -->|"1. Query DNS"| DNS["DNS\n(replica list)"]
+    C -->|"2. RPC to any replica"| R1["Replica"]
+    R1 -->|"3. Redirect to master"| C
+    C -->|"4. Establish session"| Master["Chubby Master"]
+    Master --- R2["Replica 2"]
+    Master --- R3["Replica 3"]
+    Master --- R4["Replica 4"]
+```
 
 :::tip[Interview angle]
 This client discovery pattern -- contact any node, get redirected to the leader -- appears in many distributed systems (etcd, ZooKeeper, Kafka controller). It avoids a single point of failure for discovery while keeping writes centralized for consistency.
@@ -40,7 +47,26 @@ Consider an application with multiple instances that need exactly one leader. He
 3. The leader **writes its identity** into the file so other instances can discover who won.
 4. If the leader crashes and its [session lease](/docs/system-design-patterns/89-8-lease) expires, it loses the lock. Another candidate acquires it and becomes the new leader.
 
-![Image](/img/36-02.png)
+```mermaid
+sequenceDiagram
+    participant C1 as Candidate 1
+    participant C2 as Candidate 2
+    participant C3 as Candidate 3
+    participant Lock as Chubby Lock File
+
+    C1->>Lock: Acquire lock
+    C2->>Lock: Acquire lock
+    C3->>Lock: Acquire lock
+    Lock-->>C1: Lock granted
+    Lock-->>C2: Denied (lock held)
+    Lock-->>C3: Denied (lock held)
+    C1->>Lock: Write identity as leader
+    Note over C1: Becomes Leader
+    Note over C1: If C1 crashes, lease expires
+    Lock-->>C2: Lock available
+    C2->>Lock: Acquire lock
+    Note over C2: Becomes new Leader
+```
 
 ### Pseudocode for leader election
 

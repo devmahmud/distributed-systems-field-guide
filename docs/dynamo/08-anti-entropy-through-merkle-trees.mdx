@@ -22,7 +22,28 @@ Dynamo uses [Merkle trees](/docs/system-design-patterns/101-20-merkle-trees) to 
 - **Internal nodes** = hash of their two children
 - **Root** = hash representing the entire key range
 
-![Image](/img/08-01.png)
+```mermaid
+graph TD
+    Root["Root Hash\nH(H12 + H34)"]
+    H12["H12\nH(H1 + H2)"]
+    H34["H34\nH(H3 + H4)"]
+    H1["H1\nhash(Key 1)"]
+    H2["H2\nhash(Key 2)"]
+    H3["H3\nhash(Key 3)"]
+    H4["H4\nhash(Key 4)"]
+
+    Root --> H12
+    Root --> H34
+    H12 --> H1
+    H12 --> H2
+    H34 --> H3
+    H34 --> H4
+
+    D1["Data: Key 1"] -.-> H1
+    D2["Data: Key 2"] -.-> H2
+    D3["Data: Key 3"] -.-> H3
+    D4["Data: Key 4"] -.-> H4
+```
 
 ## The synchronization process
 

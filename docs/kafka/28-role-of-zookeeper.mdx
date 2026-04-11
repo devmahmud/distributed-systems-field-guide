@@ -15,7 +15,15 @@ Kafka brokers are **stateless** -- they rely on ZooKeeper (a distributed coordin
 | **Consumer offsets** | Last committed offset per consumer group per partition (legacy; modern clients use an internal Kafka topic) |
 | **ACLs** | Access control lists for topic authorization |
 
-![Image](/img/28-01.png)
+```mermaid
+flowchart TD
+    ZK[ZooKeeper]
+    ZK --- BR[Broker Registry]
+    ZK --- TC[Topic Config]
+    ZK --- PL[Partition Leaders]
+    ZK --- CO[Consumer Offsets]
+    ZK --- ACL[ACLs]
+```
 
 ## How producers find the partition leader
 
@@ -25,8 +33,19 @@ In modern Kafka, clients no longer talk directly to ZooKeeper. Instead:
 2. The broker (which gets this info from ZooKeeper) responds with the leader broker's address
 3. Producer connects to the **leader broker** directly and publishes the message
 
-![Role of ZooKeeper in Kafka](/img/28-02.png)
-_Role of ZooKeeper in Kafka_
+```mermaid
+sequenceDiagram
+    participant P as Producer
+    participant B as Any Broker
+    participant ZK as ZooKeeper
+    participant L as Leader Broker
+    P->>B: Who leads Partition 1?
+    B->>ZK: Lookup partition leader
+    ZK-->>B: Leader = Broker 3
+    B-->>P: Leader = Broker 3
+    P->>L: Publish message
+    L-->>P: Ack
+```
 
 ## Fault tolerance
 

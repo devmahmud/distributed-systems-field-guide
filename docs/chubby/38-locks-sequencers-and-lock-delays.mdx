@@ -29,9 +29,24 @@ The workflow:
 
 This is the same concept as [Fencing tokens](/docs/system-design-patterns/94-13-fencing) -- a monotonically increasing token that lets downstream services reject commands from superseded leaders.
 
-![Application master generating a sequencer and passing it to worker servers](/img/38-01.png)
+```mermaid
+sequenceDiagram
+    participant Master as App Master
+    participant Chubby
+    participant W1 as Worker 1
+    participant W2 as Worker 2
 
-_Application master generating a sequencer and passing it to worker servers_
+    Master->>Chubby: 1. Acquire lock
+    Chubby-->>Master: Lock granted + sequencer
+    Master->>W1: 2. Command + sequencer
+    W1->>Chubby: 3. Validate sequencer
+    Chubby-->>W1: Valid
+    W1->>W1: Execute command
+    Master->>W2: 2. Command + sequencer
+    W2->>Chubby: 3. Validate sequencer
+    Chubby-->>W2: Valid
+    W2->>W2: Execute command
+```
 
 :::tip[Interview angle]
 When discussing leader election in interviews, always mention fencing. "What if the old leader doesn't know it's been replaced?" is a classic follow-up. The answer: every command carries a sequencer (fencing token). Downstream services check the token and reject stale commands. Reference Chubby's sequencer or ZooKeeper's zxid as concrete examples.

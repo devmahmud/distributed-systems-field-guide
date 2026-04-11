@@ -26,9 +26,22 @@ How does a single lock service handle coordination for thousands of distributed 
 
 Client applications communicate with the master through a Chubby client library using RPC.
 
-![Chubby client library connects to Chubby master using RPC](/img/34-01.png)
-
-_Chubby client library connects to Chubby master using RPC_
+```mermaid
+flowchart LR
+    App["Application"] --> CLib["Chubby\nClient Library"]
+    CLib -->|"RPC"| Master["Chubby Master"]
+    Master --- R1["Replica 1"]
+    Master --- R2["Replica 2"]
+    Master --- R3["Replica 3"]
+    Master --- R4["Replica 4"]
+    subgraph Cell["Chubby Cell"]
+        Master
+        R1
+        R2
+        R3
+        R4
+    end
+```
 
 :::tip[Interview angle]
 When asked "how would you implement distributed coordination?", sketch Chubby's architecture: a small odd-numbered replica set (5 nodes), Paxos-elected master, clients talk only to the master. This is the same architecture ZooKeeper uses and the foundation for any coordination service answer.

@@ -69,9 +69,14 @@ Chubby exposes a path hierarchy (`/ls/cell/remainder-path`) that looks like a fi
 
 Only a very limited set of operations is supported (create, delete, read, write) -- this is not a general-purpose file system.
 
-![Breaking down Chubby paths](/img/35-01.png)
-
-_Breaking down Chubby paths_
+```mermaid
+flowchart LR
+    Path["/ls/chubby_cell/dir/file"]
+    Path --> LS["/ls\n(lock service)"]
+    Path --> Cell["chubby_cell\n(Chubby instance)"]
+    Path --> Dir["dir\n(directory)"]
+    Path --> File["file\n(file name)"]
+```
 
 ## Chubby and the CAP theorem
 

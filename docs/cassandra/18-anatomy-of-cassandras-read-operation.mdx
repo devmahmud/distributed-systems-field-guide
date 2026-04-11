@@ -17,11 +17,20 @@ Reads in Cassandra are more complex than writes. The data might be in the MemTab
 
 Data in the MemTable is sorted by partition key and clustering columns. A read performs a **binary search** on the partition key, then returns the matching row. Fast and straightforward.
 
-![Reading data from MemTable](/img/18-01.png)
-_Reading data from MemTable_
+```mermaid
+flowchart LR
+    Query["Read Query\n(partition key)"] --> MT["MemTable\n(sorted in memory)"]
+    MT -- "binary search" --> Result["Row Found"]
+```
 
-![Anatomy of Cassandra's read path](/img/18-02.png)
-_Anatomy of Cassandra's read path_
+```mermaid
+flowchart TD
+    Query["Read Query"] --> MT["MemTable\n(check memory)"]
+    Query --> SS["SSTables\n(check disk)"]
+    MT --> Merge["Merge Results"]
+    SS --> Merge
+    Merge --> Client["Return Latest\nto Client"]
+```
 
 ## Reading from SSTables
 
@@ -43,21 +52,36 @@ To find key=12:
 2. Jump to offset 32 in the **partition index** → SSTable offset 3914
 3. Jump to SSTable offset 3914 → read the data
 
-![Reading from an SSTable](/img/18-03.png)
-_Reading from an SSTable_
+```mermaid
+flowchart LR
+    BF["Bloom Filter"] -- "maybe present" --> Index["Partition Index\n(on disk)"]
+    Index -- "offset" --> SST["SSTable\n(read data)"]
+    BF -- "definitely not present" --> Skip["Skip SSTable"]
+```
 
-![Reading from partition index summary file](/img/18-04.png)
-_Reading from partition index summary_
+```mermaid
+flowchart LR
+    Summary["Partition Index Summary\n(in memory)\nsampled keys"] -- "offset range" --> PIndex["Partition Index\n(on disk)\nall keys"]
+    PIndex -- "exact offset" --> SST["SSTable Data"]
+```
 
-![Reading from partition index summary file](/img/18-05.png)
-_Multi-level index lookup_
+```mermaid
+flowchart TD
+    Key["Find key=12"] --> Summary["Index Summary\n(memory)\nkey 0 → offset 0\nkey 20 → offset 48"]
+    Summary -- "key 12 between 0 and 20\ngo to offset 0" --> PIndex["Partition Index\n(disk)\nkey 5 → SST:1024\nkey 12 → SST:3914\nkey 15 → SST:5200"]
+    PIndex -- "key 12 → offset 3914" --> SST["SSTable\n(disk)\nread at offset 3914"]
+```
 
 ### Shortcut: Key cache hit
 
 If the partition key is in the **key cache**, we skip the index lookup entirely and jump straight to the SSTable offset.
 
-![Reading SSTable through key cache](/img/18-06.png)
-_Key cache provides a direct shortcut to the SSTable_
+```mermaid
+flowchart LR
+    Key["Partition Key"] --> KC["Key Cache\n(memory)"]
+    KC -- "cache hit:\ndirect offset" --> SST["SSTable\n(skip index lookup)"]
+    KC -. "cache miss" .-> Summary["Index Summary\n(full lookup path)"]
+```
 
 ## The complete read workflow
 
@@ -69,8 +93,21 @@ _Key cache provides a direct shortcut to the SSTable_
 6. **Update caches** with the accessed data
 7. Return the latest version to the client
 
-![Cassandra's read operation workflow](/img/18-07.png)
-_Cassandra's complete read workflow_
+```mermaid
+flowchart TD
+    Read["Read Request"] --> RC{"Row Cache?"}
+    RC -- "hit" --> Return["Return to Client"]
+    RC -- "miss" --> BF{"Bloom Filter\nper SSTable"}
+    BF -- "definitely not\nin SSTable" --> Skip["Skip SSTable"]
+    BF -- "maybe present" --> KC{"Key Cache?"}
+    KC -- "hit" --> SST["Read SSTable\n(direct offset)"]
+    KC -- "miss" --> Summary["Index Summary"]
+    Summary --> PIndex["Partition Index"]
+    PIndex --> SST
+    SST --> Merge["Merge MemTable\n+ SSTable Results"]
+    Merge --> UpdateCache["Update Caches"]
+    UpdateCache --> Return
+```
 
 :::tip[Interview angle]
 Cassandra's read path shows how multiple optimization layers stack: Bloom filters eliminate unnecessary disk reads, the key cache skips index lookups, and the row cache bypasses everything. When designing a read-heavy system, describe this layered approach: each layer catches a different class of reads, and only cache misses at every layer hit disk.

@@ -15,9 +15,16 @@ Every file in HDFS is split into fixed-size **blocks** (128MB by default, config
 | **DataNodes** | Worker nodes that store actual data blocks as local files |
 | **HDFS Client** | Application-facing library; talks to NameNode for metadata, directly to DataNodes for data |
 
-![HDFS high-level architecture](/img/59-1.png)
-
-_HDFS high-level architecture_
+```mermaid
+flowchart TD
+    C[HDFS Client] -->|Metadata ops| NN[NameNode\nFsImage + EditLog\nBlock locations\nNamespace]
+    C -->|Data read/write| DN1[DataNode 1]
+    C -->|Data read/write| DN2[DataNode 2]
+    C -->|Data read/write| DN3[DataNode 3]
+    DN1 -.->|BlockReport &\nHeartBeat| NN
+    DN2 -.->|BlockReport &\nHeartBeat| NN
+    DN3 -.->|BlockReport &\nHeartBeat| NN
+```
 
 Key design details:
 
@@ -31,9 +38,19 @@ Key design details:
 - The client never sends data through the NameNode -- all data transfers happen directly between the client and DataNodes.
 - HDFS replicates every block to multiple DataNodes (default: 3) for high availability.
 
-![HDFS block replication](/img/59-2.png)
-
-_HDFS block replication_
+```mermaid
+flowchart LR
+    subgraph File
+        B1[Block 1]
+        B2[Block 2]
+    end
+    B1 --> DN1[DataNode 1\nReplica 1]
+    B1 --> DN2[DataNode 2\nReplica 2]
+    B1 --> DN3[DataNode 3\nReplica 3]
+    B2 --> DN2
+    B2 --> DN4[DataNode 4\nReplica 2]
+    B2 --> DN5[DataNode 5\nReplica 3]
+```
 
 :::tip[Interview angle]
 When asked "how would you design a distributed file system," start with this architecture: a single metadata server (NameNode) plus many storage servers (DataNodes). Then immediately call out the trade-off -- the NameNode is a single point of failure and a scalability bottleneck (all metadata must fit in its memory). This shows you understand the design's strengths *and* limits.

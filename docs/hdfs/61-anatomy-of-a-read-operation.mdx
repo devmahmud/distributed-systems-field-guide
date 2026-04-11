@@ -25,9 +25,22 @@ The NameNode sorts replica locations using the same topology-aware distance metr
 | Same rack as client | Medium -- intra-rack bandwidth is high |
 | Different rack | Lowest -- cross-rack links are shared |
 
-![The anatomy of a read operation](/img/61-1.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant DFS as DistributedFileSystem
+    participant NN as NameNode
+    participant DN as Closest DataNode
 
-_The anatomy of a read operation_
+    Client->>DFS: 1. open(file)
+    DFS->>NN: 2. Get block locations
+    NN-->>DFS: 3. Block list sorted by proximity
+    DFS-->>Client: FSDataInputStream
+    Client->>DN: 4. read() -- connect to closest DataNode
+    DN-->>Client: 5. Stream data
+    Note over Client, DN: 6. Repeat for each block
+    Client->>DFS: 7. close()
+```
 
 :::tip[Interview angle]
 The key insight in HDFS reads is **data locality**. The NameNode knows which DataNodes hold each block, so it directs the client to the nearest replica. In MapReduce, the scheduler exploits this by placing map tasks on nodes that already hold the input data, eliminating network transfers entirely. This is the same principle GFS uses -- separate the metadata path (master) from the data path (chunkservers) to avoid bottlenecking the master.

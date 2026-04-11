@@ -13,17 +13,25 @@ BigTable persists data in [GFS](/docs/gfs/google-file-system-introduction) using
 - Each Tablet is stored as a sequence of SSTables in GFS.
 - An SSTable consists of a sequence of **data blocks** (typically 64 KB each).
 
-![SSTable contains multiple blocks](/img/72-1.png)
-
-_SSTable contains multiple blocks_
+```mermaid
+flowchart LR
+    SST["SSTable File"] --> B1["Data Block 1\n(64 KB)"]
+    SST --> B2["Data Block 2\n(64 KB)"]
+    SST --> B3["Data Block 3\n(64 KB)"]
+    SST --> BN["Data Block N\n(64 KB)"]
+    SST --> IDX["Block Index"]
+```
 
 ### Reading from an SSTable
 
 A **block index** at the end of the SSTable maps keys to block offsets. When the SSTable is opened, this index loads into memory.
 
-![Reading data from SSTable](/img/72-2.png)
-
-_Reading data from SSTable_
+```mermaid
+flowchart LR
+    Q["Lookup Key"] --> IDX["In-Memory\nBlock Index"]
+    IDX -->|"1. Binary search\nfind block offset"| BLK["Target Block\n(on disk)"]
+    BLK -->|"2. Single disk seek\nread block"| R["Result"]
+```
 
 | Step | Operation |
 |------|-----------|
@@ -66,9 +74,16 @@ Key relationships:
 - **SSTables can be shared** by multiple Tablets.
 - Tablets do not overlap; SSTables can overlap.
 
-![Tablet vs SSTable](/img/72-3.png)
-
-_Tablet vs SSTable_
+```mermaid
+flowchart TD
+    TBL["Table"] --> TAB1["Tablet 1\nRows A-M"]
+    TBL --> TAB2["Tablet 2\nRows N-Z"]
+    TAB1 --> SS1["SSTable X"]
+    TAB1 --> SS2["SSTable Y"]
+    TAB2 --> SS2
+    TAB2 --> SS3["SSTable Z"]
+    style SS2 fill:#f9f,stroke:#333
+```
 
 ## MemTable and the write path
 
@@ -82,9 +97,15 @@ Every mutation is also written to a **commit log** on GFS -- a [Write-Ahead Log]
 
 For reads, BigTable merges data from both the MemTable and SSTables. Since both are sorted, the merge is efficient.
 
-![Read and write workflow](/img/72-4.png)
-
-_Read and write workflow_
+```mermaid
+flowchart LR
+    W["Write"] -->|"1. Append"| CL["Commit Log\n(GFS)"]
+    W -->|"2. Insert"| MT["MemTable\n(in-memory)"]
+    MT -->|"3. Flush when full"| SS["New SSTable\n(GFS)"]
+    R["Read"] -->|merge| MT
+    R -->|merge| SS1["SSTable 1"]
+    R -->|merge| SS2["SSTable 2"]
+```
 
 :::warning
 The MemTable is the only mutable data structure in the storage path. If a Tablet server crashes before flushing, the MemTable contents are lost -- the commit log is the sole recovery mechanism. This is why the [Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) pattern is non-negotiable in LSM-based systems.

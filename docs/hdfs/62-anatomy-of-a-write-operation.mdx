@@ -23,9 +23,32 @@ A write to HDFS must replicate every block to multiple DataNodes before acknowle
 | 12 | After all blocks are written and acknowledged, the client calls `close()` |
 | 13 | `Distributed FileSystem` notifies the NameNode that the write is complete; the NameNode commits the file, making it visible to readers |
 
-![Image](/img/62-1.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant DFS as DistributedFileSystem
+    participant NN as NameNode
+    participant DN1 as DataNode 1
+    participant DN2 as DataNode 2
+    participant DN3 as DataNode 3
 
-_The anatomy of a write operation_
+    Client->>DFS: 1. create(file)
+    DFS->>NN: 2. Create file record
+    NN-->>DFS: 3. ACK
+    DFS-->>Client: FSDataOutputStream
+    Client->>DFS: 4. write(data)
+    DFS->>DFS: 5. Buffer into Data Queue
+    DFS->>NN: 7. Allocate block
+    NN-->>DFS: 8. Block locations (DN1, DN2, DN3)
+    DFS->>DN1: 9. Stream block
+    DN1->>DN2: 10. Pipeline
+    DN2->>DN3: 10. Pipeline
+    DN3-->>DN2: 11. ACK
+    DN2-->>DN1: 11. ACK
+    DN1-->>DFS: 11. ACK
+    Client->>DFS: 12. close()
+    DFS->>NN: 13. Complete file
+```
 
 :::warning
 If the NameNode dies before step 13 (the final commit), the file is **lost**. The blocks exist on DataNodes, but without the NameNode's metadata record, there is no way to reconstruct the file. This is why NameNode resilience (EditLog, FsImage, HA) is critical.

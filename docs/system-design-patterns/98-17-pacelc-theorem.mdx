@@ -29,8 +29,18 @@ Every replicated distributed system falls into one of four categories:
 | **PC/EL** | Choose consistency | Choose low latency | (rare -- most CP systems also choose consistency normally) |
 | **PC/EC** | Choose consistency | Choose consistency | BigTable, HBase, Chubby |
 
-![PACELC theorem](/img/pacelc-theorem.png)
-_PACELC theorem_
+```mermaid
+flowchart TD
+    PACELC["PACELC Theorem"]
+    PACELC -->|"IF Partition"| PAC["Trade off\nAvailability vs Consistency"]
+    PACELC -->|"ELSE\n(normal operation)"| ELC["Trade off\nLatency vs Consistency"]
+    PAC --> PA["PA: Choose Availability\n(Dynamo, Cassandra)"]
+    PAC --> PC["PC: Choose Consistency\n(BigTable, Chubby)"]
+    ELC --> EL["EL: Choose Latency\n(Dynamo, Cassandra)"]
+    ELC --> EC["EC: Choose Consistency\n(BigTable, HBase)"]
+    PA ---|"PA/EL"| EL
+    PC ---|"PC/EC"| EC
+```
 
 ## Why PACELC matters more than CAP
 

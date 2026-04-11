@@ -18,8 +18,20 @@ This means any cluster-wide change (node joining, node failing, schema update) p
 
 **Seed nodes:** Like [Dynamo](/docs/dynamo/gossip-protocol), Cassandra uses designated seed nodes to prevent logical partitions. Seeds have no special operational role -- they're just well-known bootstrap points that new nodes can use to discover the rest of the cluster.
 
-![Gossip protocol](/img/16-01.png)
-_Gossip protocol_
+```mermaid
+flowchart TD
+    N1["Node A"] -- "gossip" --> N2["Node B"]
+    N2 -- "gossip" --> N3["Node C"]
+    N3 -- "gossip" --> N4["Node D"]
+    N1 -- "gossip" --> N4
+    N2 -- "gossip" --> N4
+    N3 -- "gossip" --> N1
+
+    style N1 fill:#4a9,color:#fff
+    style N2 fill:#4a9,color:#fff
+    style N3 fill:#4a9,color:#fff
+    style N4 fill:#4a9,color:#fff
+```
 
 ## Node failure detection: Phi Accrual
 

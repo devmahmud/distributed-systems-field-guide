@@ -15,15 +15,29 @@ Before diving into Kafka's internals, let's establish the vocabulary.
 | **Producer** | An application that publishes records to topics |
 | **Consumer** | An application that reads records from topics |
 
-![Kafka message](/img/24-01.png)
-_Structure of a Kafka record_
+```mermaid
+flowchart LR
+    subgraph Record
+        K[Key] ~~~ V[Value] ~~~ TS[Timestamp] ~~~ H[Headers]
+    end
+    style K fill:#f9f,stroke:#333
+    style V fill:#bbf,stroke:#333
+    style TS fill:#bfb,stroke:#333
+    style H fill:#fbb,stroke:#333
+```
 
 ### Topics are not queues
 
 Unlike traditional message queues, Kafka topics **retain messages after consumption**. Messages stay for a configurable retention period (or until a size limit is hit). Consumers can re-read old messages at any time by resetting their offset. Kafka's performance is constant regardless of data size, so long retention is practical.
 
-![Kafka topics](/img/24-02.png)
-_Kafka topics_
+```mermaid
+flowchart LR
+    P1[Producer] --> T1[Topic A]
+    P2[Producer] --> T2[Topic B]
+    T1 --> C1[Consumer 1]
+    T1 --> C2[Consumer 2]
+    T2 --> C3[Consumer 3]
+```
 
 ### Producers and consumers are fully decoupled
 
@@ -38,8 +52,17 @@ A Kafka deployment consists of:
 | **Kafka cluster** | One or more brokers working together |
 | **ZooKeeper** | Distributed coordination service that stores cluster metadata (broker list, topic configs, partition leaders, consumer offsets). Highly optimized for reads. |
 
-![High level architecture of Kafka](/img/24-03.png)
-_High-level architecture of Kafka_
+```mermaid
+flowchart TD
+    P[Producers] --> KC
+    subgraph KC[Kafka Cluster]
+        B1[Broker 1]
+        B2[Broker 2]
+        B3[Broker 3]
+    end
+    KC --> C[Consumers]
+    ZK[ZooKeeper] <--> KC
+```
 
 :::info[ZooKeeper is being replaced]
 Newer Kafka versions (3.x+) introduce **KRaft mode**, which replaces ZooKeeper with an internal Raft-based consensus protocol. This simplifies deployment and removes the external dependency. The concepts in this course apply to both modes -- the coordination logic is the same, just managed differently.

@@ -23,8 +23,14 @@ Before applying any modification to the actual data, first write the modificatio
 
 The key insight: the WAL is **append-only** and **sequential**. This makes it extremely fast to write to (sequential disk writes are orders of magnitude faster than random writes). And since it's sequential, replaying it on recovery is straightforward -- just read from start to end.
 
-![Write-ahead log](/img/wal-1.png)
-_The write path: WAL first, then in-memory data structure_
+```mermaid
+flowchart LR
+    Client["Client"] -->|"1. Write"| Server["Server"]
+    Server -->|"2. Append to WAL"| WAL["Write-Ahead Log\n(disk, sequential)"]
+    Server -->|"3. ACK"| Client
+    Server -->|"4. Apply"| Mem["In-Memory\nData Structure"]
+    WAL -->|"On crash:\nreplay log"| Mem
+```
 
 ## Why not just write directly to the data files?
 

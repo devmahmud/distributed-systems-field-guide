@@ -10,9 +10,20 @@ The act of distributing data across a set of nodes is called data partitioning. 
 
 A naive approach will be to use a suitable hash function that maps the data key to a number. Then, find the server by applying modulo on this number and the total number of servers. For example:
 
-![Data partitioning through simple hashing](/img/04-01.png)
+```mermaid
+flowchart LR
+    K1["Key: 'john'"] --> H1["hash('john') = 14"]
+    K2["Key: 'alice'"] --> H2["hash('alice') = 7"]
+    K3["Key: 'bob'"] --> H3["hash('bob') = 19"]
 
-_Data partitioning through simple hashing_
+    H1 --> M1["14 % 4 = 2"]
+    H2 --> M2["7 % 4 = 3"]
+    H3 --> M3["19 % 4 = 3"]
+
+    M1 --> S2["Server 2"]
+    M2 --> S3["Server 3"]
+    M3 --> S3
+```
 
 The scheme described in the above diagram solves the problem of finding a server for storing/retrieving the data. But when we add or remove a server, we have to remap all the keys and move the data based on the new server count, which will be a complete mess!
 
@@ -22,8 +33,18 @@ Dynamo uses **consistent hashing** to solve these problems. The consistent hashi
 
 Consistent hashing represents the data managed by a cluster as a ring. Each node in the ring is assigned a range of data. Dynamo uses the consistent hashing algorithm to determine what row is stored to what node. Here is an example of the consistent hashing ring:
 
-![Consistent Hashing ring](/img/04-02.png)
-_Consistent Hashing ring_
+```mermaid
+flowchart LR
+    S1["Server 1\nToken: 1\nRange: 1-25"]
+    S2["Server 2\nToken: 26\nRange: 26-50"]
+    S3["Server 3\nToken: 51\nRange: 51-75"]
+    S4["Server 4\nToken: 76\nRange: 76-100"]
+
+    S1 -->|"26...50"| S2
+    S2 -->|"51...75"| S3
+    S3 -->|"76...100"| S4
+    S4 -->|"1...25"| S1
+```
 
 With consistent hashing, the ring is divided into smaller predefined ranges. Each node is assigned one of these ranges. In Dynamo's terminology, the start of the range is called a **token**. This means that each node will be assigned one token. The range assigned to each node is computed as follows:
 
@@ -43,9 +64,21 @@ Whenever Dynamo is serving a `put()` or a `get()` request, the first step it per
 
 MD5 hashing algorithm to the key. The output of this hashing algorithm determines within which range the data lies and hence, on which node the data will be stored. As we saw above, each node in Dynamo is supposed to store data for a fixed range. Hence, the hash generated from the data key tells us the node where the data will be stored. Here is an example showing how data gets distributed across the Consistent Hashing ring:
 
-![Distributing data on the consistent hashing ring](/img/04-03.png)
+```mermaid
+flowchart LR
+    subgraph Ring["Consistent Hashing Ring"]
+        S1["Server 1\nRange: 1-25"]
+        S2["Server 2\nRange: 26-50"]
+        S3["Server 3\nRange: 51-75"]
+        S4["Server 4\nRange: 76-100"]
+        S1 --> S2 --> S3 --> S4 --> S1
+    end
 
-_Distributing data on the consistent hashing ring_
+    K1["Key A\nhash=12"] -.->|"falls in 1-25"| S1
+    K2["Key B\nhash=34"] -.->|"falls in 26-50"| S2
+    K3["Key C\nhash=67"] -.->|"falls in 51-75"| S3
+    K4["Key D\nhash=88"] -.->|"falls in 76-100"| S4
+```
 
 The consistent hashing scheme described above works great when a node is added or removed from the ring; as only the next node is affected in these scenarios. For example, when a node is removed, the next node becomes responsible for all of the keys stored on the outgoing node. However, this scheme can result in non-uniform data and load distribution. Dynamo solves these issues with the help of Virtual nodes.
 
@@ -73,15 +106,38 @@ In a distributed system, any server responsible for a huge partition of data can
 
 To handle these issues, Dynamo introduced a new scheme for distributing the tokens to physical nodes. Instead of assigning a single token to a node, the hash range is divided into multiple smaller ranges, and each physical node is assigned multiple of these smaller ranges. Each of these subranges is called a Vnode. With Vnodes, instead of a node being responsible for just one token, it is responsible for many tokens (or subranges).
 
-![Comparing Consistent Hashing ring with and without Vnodes](/img/04-04.png)
+```mermaid
+flowchart TD
+    subgraph Without["Without Vnodes"]
+        direction LR
+        WA["Node A\n0-25"] --> WB["Node B\n26-50"] --> WC["Node C\n51-75"] --> WD["Node D\n76-100"] --> WA
+    end
 
-_Comparing Consistent Hashing ring with and without Vnodes_
+    subgraph With["With Vnodes"]
+        direction LR
+        V1["A\n0-10"] --> V2["C\n11-20"] --> V3["B\n21-30"] --> V4["D\n31-40"] --> V5["A\n41-50"] --> V6["B\n51-60"] --> V7["D\n61-70"] --> V8["C\n71-80"] --> V9["A\n81-90"] --> V10["C\n91-100"]
+    end
+```
 
 Practically, Vnodes are **randomly distributed** across the cluster and are generally **non-contiguous** so that no two neighboring Vnodes are assigned to the same physical node. Furthermore, nodes do carry replicas of other nodes for fault-tolerance. Also, since there can be heterogeneous machines in the clusters, some servers might hold more Vnodes than others. The figure below shows how physical nodes A, B, C, D, & E are using Vnodes of the Consistent Hash ring. Each physical node is assigned a set of Vnodes and each Vnode is replicated once.
 
-![Mapping Vnodes to physical nodes on a Consistent Hashing ring](/img/04-05.png)
+```mermaid
+flowchart TD
+    subgraph Ring["Consistent Hashing Ring with Vnodes"]
+        direction LR
+        V1["Vnode 1"] --> V2["Vnode 2"] --> V3["Vnode 3"] --> V4["Vnode 4"] --> V5["Vnode 5"] --> V6["Vnode 6"] --> V7["Vnode 7"] --> V8["Vnode 8"] --> V9["Vnode 9"] --> V10["Vnode 10"]
+    end
 
-_Mapping Vnodes to physical nodes on a Consistent Hashing ring_
+    V1 & V5 & V9 --> A["Node A"]
+    V3 & V6 --> B["Node B"]
+    V2 & V8 & V10 --> C["Node C"]
+    V4 & V7 --> D["Node D"]
+
+    style A fill:#4a90d9,color:#fff
+    style B fill:#e07b53,color:#fff
+    style C fill:#50b86c,color:#fff
+    style D fill:#9b59b6,color:#fff
+```
 
 ### Advantages of Vnodes
 

@@ -9,9 +9,17 @@ Where you place replicas in a data center determines whether a single rack failu
 
 A typical Hadoop data center has 30--40 servers per rack. Each rack has a dedicated gigabit switch connecting its servers, plus an uplink to a core switch shared across racks.
 
-![HDFS cluster topology](/img/60-1.png)
-
-_HDFS cluster topology_
+```mermaid
+flowchart TD
+    DC[Data Center] --> R1[Rack 1\nSwitch]
+    DC --> R2[Rack 2\nSwitch]
+    R1 --> N1[Node 1]
+    R1 --> N2[Node 2]
+    R1 --> N3[Node 3]
+    R2 --> N4[Node 4]
+    R2 --> N5[Node 5]
+    R2 --> N6[Node 6]
+```
 
 HDFS maps every server to a specific rack and measures **network distance in hops** using a tree-style topology. The distance between two servers equals the sum of their distances to their closest common ancestor:
 
@@ -34,9 +42,22 @@ HDFS's replica placement policy directly optimizes for surviving rack-level fail
 | 3rd | Another random node on the **same rack as the 2nd** replica |
 | Additional | Random nodes, but the system avoids concentrating too many replicas on one rack |
 
-![Rack-aware replication](/img/60-2.png)
+```mermaid
+flowchart TD
+    Client -->|Write| DN1
 
-_Rack-aware replication_
+    subgraph Rack1[Rack 1]
+        DN1[DataNode 1\n1st Replica]
+    end
+
+    subgraph Rack2[Rack 2]
+        DN2[DataNode 2\n2nd Replica]
+        DN3[DataNode 3\n3rd Replica]
+    end
+
+    DN1 -->|Replicate| DN2
+    DN2 -->|Replicate| DN3
+```
 
 Two invariants govern placement:
 

@@ -29,8 +29,15 @@ Designate one node as the **leader** (also called primary or master). The leader
 3. **Read path**: Reads can go to the leader (consistent) or followers (faster, potentially stale)
 4. **Failover**: If the leader fails, a follower is promoted. The new leader's [generation number](/docs/system-design-patterns/93-12-split-brain) prevents the old leader from causing confusion.
 
-![Leader entertains requests from the client and is responsible for replicating and coordinating with followers](/img/leader-follower-1.png)
-_Leader entertains requests from the client and is responsible for replicating and coordinating with followers_
+```mermaid
+flowchart TD
+    Client["Client"] -->|"writes"| Leader["Leader\n(Primary)"]
+    Client -.->|"reads"| Leader
+    Client -.->|"reads\n(potentially stale)"| F1
+    Leader -->|"replicate"| F1["Follower 1"]
+    Leader -->|"replicate"| F2["Follower 2"]
+    Leader -->|"replicate"| F3["Follower 3"]
+```
 
 ## Trade-offs
 

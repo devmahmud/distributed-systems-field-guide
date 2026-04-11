@@ -48,26 +48,50 @@ Internally, it's a **key/value store** with locking on each object. Externally, 
 ### Leader/master election
 The most common use case. Multiple replicas of a service compete to acquire a Chubby lock. The winner becomes the leader. If the leader dies, it loses the lock, and another replica takes over. [GFS](/docs/gfs/google-file-system-introduction) and [BigTable](/docs/bigtable/bigtable-introduction) both use Chubby for leader election.
 
-![Chubby being used for leader election](/img/33-01.png)
-_Chubby being used for leader election_
+```mermaid
+flowchart TD
+    S1["Server 1"] -->|"acquire lock"| CL["Chubby Lock\n(/ls/cell/leader)"]
+    S2["Server 2"] -->|"acquire lock"| CL
+    S3["Server 3"] -->|"acquire lock"| CL
+    CL -->|"lock granted"| S1
+    S1 -->|"becomes"| Leader["Leader"]
+    style Leader fill:#4CAF50,color:#fff
+```
 
 ### Naming service (replacing DNS)
 DNS is slow to update due to TTL-based caching -- changes can take minutes to propagate. Chubby provides a consistent, instantly-updated namespace. At Google, Chubby has largely replaced DNS for internal service discovery.
 
-![Chubby as DNS](/img/33-02.png)
-_Chubby as DNS_
+```mermaid
+flowchart LR
+    App["Application"] -->|"lookup service address"| Chubby["Chubby\n(naming service)"]
+    Chubby -->|"return current address"| App
+    SvcA["Service A"] -->|"register address"| Chubby
+    SvcB["Service B"] -->|"register address"| Chubby
+```
 
 ### Metadata storage
 Chubby provides a Unix-style interface for storing small files that change infrequently. GFS and BigTable store their metadata in Chubby. Services use it for configuration files and ACLs.
 
-![Chubby as a storage service for small objects](/img/33-03.png)
-_Chubby as a storage service for small objects_
+```mermaid
+flowchart LR
+    GFS["GFS"] -->|"store metadata"| Chubby["Chubby\n(metadata store)"]
+    BT["BigTable"] -->|"store metadata"| Chubby
+    Svc["Service"] -->|"store config/ACLs"| Chubby
+    Chubby -->|"read metadata"| GFS
+    Chubby -->|"read metadata"| BT
+```
 
 ### Distributed locking
 **Coarse-grained locks** (as opposed to fine-grained) for synchronizing distributed activities. A few lines of code give your application distributed mutexes and semaphores.
 
-![Chubby as a distributed locking service](/img/33-04.png)
-_Chubby as a distributed locking service_
+```mermaid
+flowchart TD
+    P1["Process A"] -->|"Acquire lock"| Lock["Chubby Lock\n(coarse-grained)"]
+    P2["Process B"] -->|"Acquire lock\n(blocked)"| Lock
+    Lock -->|"Lock held"| P1
+    P1 -->|"Release"| Lock
+    Lock -->|"Lock granted"| P2
+```
 
 :::info[Coarse-grained vs. fine-grained locks]
 - **Coarse-grained**: One lock on a large resource (a file, a database table). Held for long periods -- hours or days. This is what Chubby is designed for.
@@ -89,8 +113,21 @@ _Chubby as a distributed locking service_
 
 Chubby isn't a research project or a novel algorithm -- it's an **engineering product** that wraps a well-known theoretical solution (Paxos) in a practical, developer-friendly interface. Its contribution is in the API design and the operational experience of running consensus at Google's scale.
 
-![Chubby uses Paxos to manage its system](/img/33-05.png)
-_Chubby uses Paxos to manage its system_
+```mermaid
+flowchart TD
+    Client["Client"] --> Master["Chubby Master"]
+    Master -->|"Paxos\nconsensus"| R1["Replica 1"]
+    Master -->|"Paxos\nconsensus"| R2["Replica 2"]
+    Master -->|"Paxos\nconsensus"| R3["Replica 3"]
+    Master -->|"Paxos\nconsensus"| R4["Replica 4"]
+    subgraph Cell["Chubby Cell (5 replicas)"]
+        Master
+        R1
+        R2
+        R3
+        R4
+    end
+```
 
 ## What's next
 

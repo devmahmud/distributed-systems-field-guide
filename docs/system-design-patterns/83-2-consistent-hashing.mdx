@@ -16,8 +16,16 @@ Consistent hashing solves this by ensuring that **adding or removing a server mo
 
 The naive approach (`hash(key) % N`) solves #1 but fails catastrophically at #2. Every time N changes, most keys remap to different nodes.
 
-![Data partitioning using simple hashing](/img/c-hashing-1.png)
-_Data partitioning using simple hashing_
+```mermaid
+flowchart LR
+    K["Key"] -->|"hash % N"| H["Hash Function"]
+    H -->|"% 4 = 0"| S0["Server 0"]
+    H -->|"% 4 = 1"| S1["Server 1"]
+    H -->|"% 4 = 2"| S2["Server 2"]
+    H -->|"% 4 = 3"| S3["Server 3"]
+    Note["Add Server 5:\nhash % 5 remaps\nalmost all keys"]
+    style Note fill:#ff9,stroke:#333
+```
 
 ## Definition
 
@@ -27,8 +35,17 @@ _Data partitioning using simple hashing_
 
 Imagine the hash space as a **ring** (the output of the hash function wraps around). Each node is placed on the ring at a position determined by hashing its identifier. Each key is also hashed onto the ring, and it's stored on the first node you encounter walking clockwise from the key's position.
 
-![Consistent Hashing ring](/img/c-hashing-2.png)
-_Consistent Hashing ring_
+```mermaid
+flowchart TD
+    subgraph Ring["Hash Ring"]
+        direction TB
+        S1["Server 1\n(pos 0)"] -->|"range"| S2["Server 2\n(pos 25)"]
+        S2 -->|"range"| S3["Server 3\n(pos 50)"]
+        S3 -->|"range"| S4["Server 4\n(pos 75)"]
+        S4 -->|"wraps"| S1
+    end
+    Note["Keys land on ring\nand walk clockwise\nto first server"]
+```
 
 The ring is divided into ranges, each owned by a node. The start of a range is called a **token**:
 
@@ -41,8 +58,16 @@ The ring is divided into ranges, each owned by a node. The start of a range is c
 
 To find where a key lives: hash the key (e.g., MD5), map the result to the ring, and walk clockwise to the first node.
 
-![Distributing data on the Consistent Hashing ring](/img/c-hashing-3.png)
-_Distributing data on the Consistent Hashing ring_
+```mermaid
+flowchart TD
+    subgraph Ring["Hash Ring with Data"]
+        direction TB
+        S1["Server 1\nRange: 1-25"] -->|"owns K5, K12"| S2["Server 2\nRange: 26-50"]
+        S2 -->|"owns K30, K45"| S3["Server 3\nRange: 51-75"]
+        S3 -->|"owns K60"| S4["Server 4\nRange: 76-100"]
+        S4 -->|"owns K80, K95"| S1
+    end
+```
 
 **Why this is better:** When a node is removed, only its keys move -- to the next node clockwise. When a node is added, it takes over a portion of the next node's range. Everything else is untouched.
 
@@ -62,11 +87,38 @@ With basic consistent hashing, each node owns one range on the ring. This create
 
 Instead of assigning each physical node one position on the ring, assign it **many** positions (virtual nodes). Each vnode owns a small range, and a single physical node might have 256 vnodes scattered across the ring.
 
-![Comparing Consistent Hashing ring with and without Vnodes](/img/c-hashing-4.png)
-_Comparing Consistent Hashing ring with and without Vnodes_
+```mermaid
+flowchart LR
+    subgraph Basic["Without Vnodes"]
+        direction TB
+        A1["Server A\n1 range"] --- B1["Server B\n1 range"]
+        B1 --- C1["Server C\n1 range"]
+    end
+    subgraph VNodes["With Vnodes"]
+        direction TB
+        A2["Server A\n4 small ranges"] --- B2["Server B\n4 small ranges"]
+        B2 --- C2["Server C\n4 small ranges"]
+    end
+    Basic -->|"vnodes scatter\nranges evenly"| VNodes
+```
 
-![Mapping Vnodes to physical nodes on a Consistent Hashing ring](/img/c-hashing-5.png)
-_Mapping Vnodes to physical nodes on a Consistent Hashing ring_
+```mermaid
+flowchart TD
+    subgraph Ring["Hash Ring"]
+        V1A["Vnode A-1"] --> V2B["Vnode B-1"]
+        V2B --> V3A["Vnode A-2"]
+        V3A --> V4C["Vnode C-1"]
+        V4C --> V5B["Vnode B-2"]
+        V5B --> V6C["Vnode C-2"]
+        V6C --> V1A
+    end
+    V1A -.-> PA["Physical Node A"]
+    V3A -.-> PA
+    V2B -.-> PB["Physical Node B"]
+    V5B -.-> PB
+    V4C -.-> PC["Physical Node C"]
+    V6C -.-> PC
+```
 
 ### Why vnodes matter
 

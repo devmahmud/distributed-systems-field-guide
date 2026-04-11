@@ -37,9 +37,22 @@ KeepAlive is the heartbeat mechanism that keeps sessions alive. The protocol wor
 
 In the diagram below, thick arrows represent lease intervals, upward arrows are KeepAlive requests, and downward arrows are KeepAlive responses. Note the difference between master-side leases (M1, M2) and client-side local leases (C1, C2).
 
-![Client maintaining a session with Chubby cell through KeepAlive](/img/39-01.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Master as Chubby Master
 
-_Client maintaining a session with Chubby cell through KeepAlive_
+    Note over Master: Lease M1 starts
+    Note over Client: Local lease C1
+    Client->>Master: 1. KeepAlive RPC
+    Note over Master: Blocks until lease near expiry
+    Master-->>Client: 2. Reply (new lease M2)
+    Note over Client: Extends local lease to C2
+    Client->>Master: 3. New KeepAlive (immediately)
+    Note over Master: Blocks until M2 near expiry
+    Master-->>Client: 4. Reply (new lease M3)
+    Note over Client: Extends local lease to C3
+```
 
 :::tip[Interview angle]
 The KeepAlive pattern -- client sends a request, server holds it until the lease is about to expire, then replies with a new lease -- is an elegant form of long polling. It minimizes round trips while keeping the client informed of its lease status. This is the same [Lease](/docs/system-design-patterns/89-8-lease) pattern used across distributed systems.
@@ -66,9 +79,27 @@ When a master fails or loses membership:
 3. If master election completes **quickly**, clients reconnect before their local leases expire.
 4. If election is **slow**, clients flush caches (enter jeopardy) and wait through the 45-second grace period.
 
-![Chubby master failover](/img/39-02.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant OldMaster as Old Master
+    participant NewMaster as New Master
 
-_Chubby master failover_
+    Note over OldMaster: Lease M1, M2
+    Client->>OldMaster: KeepAlive
+    OldMaster-->>Client: Reply (lease M2)
+    Client->>OldMaster: KeepAlive
+    Note over OldMaster: Master dies!
+    Note over Client: C2 expires, enter JEOPARDY
+    Note over Client: Grace period (45s) starts
+    Note over NewMaster: Elected via Paxos
+    Note over NewMaster: Conservative lease M3
+    Client->>NewMaster: KeepAlive (wrong epoch)
+    NewMaster-->>Client: Rejected
+    Client->>NewMaster: KeepAlive (correct epoch)
+    NewMaster-->>Client: Reply (lease C3)
+    Note over Client: Exit jeopardy, SAFE
+```
 
 ### Failover walkthrough (diagram steps)
 

@@ -28,7 +28,28 @@ In a gossip protocol, each node periodically picks a **random** peer and shares 
 3. The two nodes exchange their state tables
 4. Each node **merges** the received information with its own, keeping the most recent data
 
-![Image](/img/gossip-1.png)
+```mermaid
+flowchart TD
+    A["Node A"] -->|"gossip"| B["Node B"]
+    B -->|"gossip"| C["Node C"]
+    B -->|"gossip"| D["Node D"]
+    C -->|"gossip"| E["Node E"]
+    D -->|"gossip"| F["Node F"]
+    A -->|"gossip"| G["Node G"]
+
+    subgraph Round1["Round 1: 2 nodes know"]
+        direction LR
+        r1["A tells B"]
+    end
+    subgraph Round2["Round 2: up to 4 know"]
+        direction LR
+        r2["A,B each tell 1 peer"]
+    end
+    subgraph Round3["Round 3: up to 8 know"]
+        direction LR
+        r3["Exponential spread"]
+    end
+```
 
 Here's why this works so well:
 

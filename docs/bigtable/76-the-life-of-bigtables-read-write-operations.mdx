@@ -18,9 +18,20 @@ When a Tablet server receives a write:
 | 5 | Acknowledge success to the client |
 | 6 | Periodically flush MemTables to SSTables; merge SSTables during compaction |
 
-![The anatomy of a write request](/img/76-1.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant TS as Tablet Server
+    participant CL as Commit Log (GFS)
+    participant MT as MemTable
 
-_The anatomy of a write request_
+    Client->>TS: 1. Write request
+    TS->>TS: 2. Validate & authorize (Chubby ACL)
+    TS->>CL: 3. Append to commit log
+    TS->>MT: 4. Insert into MemTable
+    TS-->>Client: 5. Acknowledge success
+    Note over MT: 6. Periodically flush to SSTable
+```
 
 :::tip[Interview angle]
 Notice the order: commit log **first**, then MemTable, then acknowledge. The client gets an ACK only after the mutation is durable on GFS. This guarantees that no acknowledged write is lost, even if the Tablet server crashes immediately after responding. This is the textbook [Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) pattern -- a must-know for any storage system interview.
@@ -40,9 +51,22 @@ When a Tablet server receives a read:
 
 Since both the MemTable and SSTables are sorted by key, the merge operation is efficient -- it behaves like a merge step in merge-sort.
 
-![The anatomy of a read request](/img/76-2.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant TS as Tablet Server
+    participant Cache as Scan/Block Cache
+    participant MT as MemTable
+    participant SS as SSTables
 
-_The anatomy of a read request_
+    Client->>TS: 1. Read request
+    TS->>TS: Validate & authorize
+    TS->>Cache: 2. Check cache
+    TS->>MT: 3. Read MemTable
+    TS->>SS: 4. Consult SSTable indexes
+    TS->>TS: 5. Merge results
+    TS-->>Client: Return merged result
+```
 
 :::warning
 A read may need to touch **every SSTable** that makes up a Tablet if the key exists in multiple files (due to updates and compaction lag). This is the main cost of LSM-based storage. BigTable mitigates this with [Bloom Filters](/docs/system-design-patterns/82-1-bloom-filters) (skip SSTables that definitely don't contain the key), caching (avoid repeated disk reads), and compaction (reduce the number of SSTables).

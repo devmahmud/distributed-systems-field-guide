@@ -9,7 +9,17 @@ Like [Dynamo](/docs/dynamo/replication), Cassandra replicates data to multiple n
 
 The **replication factor** is the number of copies of each piece of data. With a replication factor of 3, every row exists on 3 different nodes. Each keyspace can have its own replication factor.
 
-![Image](/img/14-01.png)
+```mermaid
+flowchart LR
+    subgraph Cluster["Cluster (Replication Factor = 3)"]
+        N1["Node A\n(original)"]
+        N2["Node B\n(replica 1)"]
+        N3["Node C\n(replica 2)"]
+    end
+    Data["Data"] --> N1
+    N1 -- "replicate" --> N2
+    N1 -- "replicate" --> N3
+```
 
 ## Replication strategy
 
@@ -19,14 +29,49 @@ The first replica goes to the node that owns the partition key's hash range. The
 
 For **single data center** clusters. Replicas go to consecutive nodes clockwise on the ring. Simple and predictable, but doesn't account for rack or data center topology.
 
-![Simple replication with 3 replicas](/img/14-02.png)
-_Simple replication with 3 replicas_
+```mermaid
+flowchart TD
+    subgraph Ring["Ring (Simple Strategy, RF=3)"]
+        direction TB
+        N1["Node A"] --> N2["Node B"]
+        N2 --> N3["Node C"]
+        N3 --> N4["Node D"]
+        N4 --> N1
+    end
+    Key["Key K\n(owned by A)"] -.-> N1
+    N1 -. "replica 1 (clockwise)" .-> N2
+    N2 -. "replica 2 (clockwise)" .-> N3
+```
 
 ### Network topology strategy
 
 For **multi-data center** clusters. You specify a replication factor per data center. Within each data center, replicas are placed by walking the ring clockwise until reaching a node in a **different rack**. This guards against rack-level failures -- power, cooling, and network switches tend to fail per-rack.
 
-![Image](/img/14-03.png)
+```mermaid
+flowchart TD
+    subgraph DC1["Data Center 1 (RF=2)"]
+        direction LR
+        subgraph R1A["Rack A"]
+            N1["Node 1"]
+        end
+        subgraph R1B["Rack B"]
+            N2["Node 2"]
+        end
+    end
+    subgraph DC2["Data Center 2 (RF=2)"]
+        direction LR
+        subgraph R2A["Rack A"]
+            N3["Node 3"]
+        end
+        subgraph R2B["Rack B"]
+            N4["Node 4"]
+        end
+    end
+    Key["Key K"] --> N1
+    N1 -. "different rack" .-> N2
+    Key --> N3
+    N3 -. "different rack" .-> N4
+```
 
 :::tip[Interview angle]
 When asked "How would you replicate data across data centers?", describe network topology strategy: different replication factors per DC, rack-aware placement within each DC. This shows you understand that failures are correlated by physical location.

@@ -25,9 +25,18 @@ A GFS cluster contains exactly three kinds of entities:
 | **ChunkServers** | Many | Store chunks as regular Linux files on local disks; serve read/write requests |
 | **Clients** | Many | Application-linked library that coordinates with master (metadata) and ChunkServers (data) |
 
-![GFS high-level architecture](/img/46-1.png)
-
-GFS high-level architecture
+```mermaid
+flowchart TD
+    C1[Client 1] -->|Metadata ops| M[GFS Master\nNamespace\nFile-to-chunk mappings\nChunk locations]
+    C2[Client 2] -->|Metadata ops| M
+    C1 -->|Data read/write| CS1[ChunkServer 1]
+    C1 -->|Data read/write| CS2[ChunkServer 2]
+    C2 -->|Data read/write| CS2
+    C2 -->|Data read/write| CS3[ChunkServer 3]
+    M -.->|HeartBeat &\nInstructions| CS1
+    M -.->|HeartBeat &\nInstructions| CS2
+    M -.->|HeartBeat &\nInstructions| CS3
+```
 
 :::tip[Interview angle]
 The separation of **control flow** (client to master) from **data flow** (client to ChunkServer) is the single most important architectural decision in GFS. It keeps the master lightweight and prevents it from becoming a bandwidth bottleneck. When you design any distributed storage system in an interview, call out this separation explicitly.
@@ -37,9 +46,23 @@ The separation of **control flow** (client to master) from **data flow** (client
 
 ChunkServers store chunks on local disks as plain Linux files and handle reads/writes specified by chunk handle and byte range. For reliability, each chunk is replicated to multiple ChunkServers -- **three replicas by default**, though per-file replication factors are configurable.
 
-![Chunk replication](/img/46-2.png)
-
-_Chunk replication_
+```mermaid
+flowchart LR
+    subgraph File
+        CK1[Chunk 1]
+        CK2[Chunk 2]
+        CK3[Chunk 3]
+    end
+    CK1 --> CS1[ChunkServer A\nReplica 1]
+    CK1 --> CS2[ChunkServer B\nReplica 2]
+    CK1 --> CS3[ChunkServer C\nReplica 3]
+    CK2 --> CS2
+    CK2 --> CS4[ChunkServer D\nReplica 2]
+    CK2 --> CS5[ChunkServer E\nReplica 3]
+    CK3 --> CS1
+    CK3 --> CS3
+    CK3 --> CS5
+```
 
 :::warning
 Don't confuse chunk replication with erasure coding. GFS uses **full replication** (3 complete copies), which triples storage cost but keeps the read/recovery path simple. Erasure coding reduces overhead but adds computational complexity -- a tradeoff GFS deliberately avoided to optimize for sequential throughput over storage efficiency.

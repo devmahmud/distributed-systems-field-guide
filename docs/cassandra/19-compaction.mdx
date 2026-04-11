@@ -16,8 +16,15 @@ During compaction:
 - A new index is created over the merged data
 - The old SSTables are deleted
 
-![Compacting two SSTables into one](/img/19-01.png)
-_Compacting two SSTables into one_
+```mermaid
+flowchart LR
+    subgraph Before["Before Compaction"]
+        SS1["SSTable 1\nkey1: v1\nkey2: v1\nkey3: v1"]
+        SS2["SSTable 2\nkey2: v2\nkey4: v1\n(tombstone key3)"]
+    end
+    SS1 & SS2 -- "merge + deduplicate" --> Merged["Merged SSTable\nkey1: v1\nkey2: v2\nkey4: v1"]
+    Merged -. "key3 removed\n(tombstone expired)" .-> Note["Old SSTables deleted"]
+```
 
 **Benefits:**
 - Fewer SSTables to scan during reads → **faster reads**

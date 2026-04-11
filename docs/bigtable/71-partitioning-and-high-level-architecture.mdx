@@ -9,7 +9,18 @@ A single BigTable instance can store petabytes of data. How does it break that d
 
 A BigTable cluster stores multiple tables, and each table is split into **Tablets** (typically 100--200 MB each).
 
-![Image](/img/71-1.png)
+```mermaid
+flowchart TD
+    T["Table\n(sorted by row key)"]
+    T --> T1["Tablet 1\nRows A - F"]
+    T --> T2["Tablet 2\nRows G - M"]
+    T --> T3["Tablet 3\nRows N - S"]
+    T --> T4["Tablet 4\nRows T - Z"]
+    T1 --> TS1["Tablet Server 1"]
+    T2 --> TS2["Tablet Server 2"]
+    T3 --> TS1
+    T4 --> TS3["Tablet Server 3"]
+```
 
 | Property | Detail |
 |----------|--------|
@@ -44,9 +55,20 @@ BigTable builds on four pieces of Google infrastructure:
 | **[Chubby](/docs/chubby/chubby-introduction)** | Distributed lock service for master election, schema storage, Tablet server discovery |
 | **Cluster Scheduling System** | Schedules, monitors, and manages the BigTable cluster |
 
-![High-level architecture of BigTable](/img/71-2.png)
-
-_High-level architecture of BigTable_
+```mermaid
+flowchart TD
+    CL["Client Library"] -->|reads/writes| TS1["Tablet Server 1"]
+    CL -->|reads/writes| TS2["Tablet Server 2"]
+    CL -->|reads/writes| TS3["Tablet Server N"]
+    M["Master Server"] -->|assigns tablets| TS1
+    M -->|assigns tablets| TS2
+    M -->|assigns tablets| TS3
+    TS1 -->|stores SSTables| GFS["GFS"]
+    TS2 -->|stores SSTables| GFS
+    TS3 -->|stores SSTables| GFS
+    M -->|master election,\nmetadata| Chubby["Chubby"]
+    CL -->|tablet location| Chubby
+```
 
 :::warning
 The master is **not** on the data path. Clients never talk to the master for reads or writes -- they go directly to Tablet servers. The master handles only metadata and coordination. This separation is what prevents the single master from becoming a bottleneck, following the [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) pattern.

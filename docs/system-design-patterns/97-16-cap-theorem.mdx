@@ -34,9 +34,16 @@ That means the real choice is:
 | **CP** (Consistency + Partition tolerance) | The system refuses to respond to requests it can't guarantee are consistent. Some requests get errors or timeouts. | BigTable, HBase, MongoDB, Chubby/ZooKeeper |
 | **AP** (Availability + Partition tolerance) | The system responds to every request, but some responses may return stale data. Different nodes may return different values. | Dynamo, Cassandra, CouchDB, Riak |
 
-![CAP theorem](/img/cap-theorem.png)
-
-_CAP theorem_
+```mermaid
+flowchart TD
+    CAP["CAP Theorem\nPick 2 of 3"] --> C["Consistency\n(all nodes see same data)"]
+    CAP --> A["Availability\n(every request gets a response)"]
+    CAP --> P["Partition Tolerance\n(system works despite network splits)"]
+    P ---|"Partitions are\ninevitable"| Choice["Real choice:\nC or A during partitions"]
+    Choice --> CP["CP Systems\nBigTable, HBase,\nChubby, ZooKeeper"]
+    Choice --> AP["AP Systems\nDynamo, Cassandra,\nCouchDB"]
+    style P fill:#f96,color:#fff
+```
 
 :::tip[The "CA" trap]
 You'll sometimes see "CA systems" mentioned -- systems that have consistency and availability but not partition tolerance. In a truly distributed system, this doesn't exist. A "CA" system is just a single-node database (like a traditional RDBMS that doesn't replicate). The moment you distribute data across a network, partitions become possible, and you must choose.

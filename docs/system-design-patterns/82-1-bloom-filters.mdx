@@ -30,9 +30,24 @@ A Bloom filter is a **bit array** of `m` bits, all initially set to 0, combined 
 
 Here is a Bloom filter with three elements `P`, `Q`, and `R`. It consists of 20 bits and uses three hash functions. The colored arrows point to the bits that the elements of the set are mapped to.
 
-![A Bloom filter consisting of 20 bits.](/img/lesson-082-0.png)
+```mermaid
+flowchart TD
+    P["Element P"] -->|"h1, h2, h3"| BF
+    Q["Element Q"] -->|"h1, h2, h3"| BF
+    R["Element R"] -->|"h1, h2, h3"| BF
+    X["Element X"] -->|"h1, h2, h3"| BF
 
-_A Bloom filter consisting of 20 bits._
+    subgraph BF["Bit Array (20 bits)"]
+        direction LR
+        B0["0"] --- B1["1"] --- B2["0"] --- B3["1"] --- B4["0"]
+        B4 --- B5["1"] --- B6["0"] --- B7["1"] --- B8["0"] --- B9["1"]
+        B9 --- B10["0"] --- B11["1"] --- B12["0"] --- B13["0"] --- B14["1"]
+        B14 --- B15["0"] --- B16["1"] --- B17["0"] --- B18["0"] --- B19["1"]
+    end
+
+    BF -->|"X hashes to a 0 bit"| NotIn["Definitely NOT in set"]
+    style NotIn fill:#f44,color:#fff
+```
 
 - The element `X` definitely is not in the set, since it hashes to a bit position containing 0.
 - Adding a new element and testing for membership are both **O(k)** -- constant time, regardless of how many elements are in the filter.

@@ -25,8 +25,20 @@ Apache Kafka is a **distributed, durable, fault-tolerant streaming platform**. A
 2. **Stores** them reliably on a cluster of machines (**brokers**)
 3. **Delivers** them to applications that process them (**consumers**)
 
-![A high-level view of Kafka](/img/23-01.png)
-_A high-level view of Kafka_
+```mermaid
+flowchart LR
+    P1[Producer 1] --> B1[Broker 1]
+    P2[Producer 2] --> B2[Broker 2]
+    P3[Producer 3] --> B3[Broker 3]
+    B1 --> C1[Consumer 1]
+    B2 --> C2[Consumer 2]
+    B3 --> C3[Consumer 3]
+    subgraph Kafka Cluster
+        B1
+        B2
+        B3
+    end
+```
 
 What makes Kafka different from a traditional message queue:
 
@@ -46,8 +58,11 @@ At a high level, Kafka is a distributed **commit log** (also known as a [write-a
 - Once written, records are **immutable** -- they cannot be modified or deleted
 - Reading always happens **sequentially**, from old to new
 
-![Kafka as a write-ahead log](/img/23-02.png)
-_Kafka as a write-ahead log_
+```mermaid
+flowchart LR
+    O0["Offset 0"] --> O1["Offset 1"] --> O2["Offset 2"] --> O3["Offset 3"] --> O4["Offset 4"] --> O5["Offset 5"] --> NEW["New writes >>>"]
+    style NEW fill:none,stroke-dasharray: 5 5
+```
 
 This simplicity is Kafka's superpower. Because all writes are sequential appends and all reads are sequential scans, Kafka achieves remarkable throughput by exploiting **sequential disk I/O** -- which, on modern hardware, can be faster than random-access memory operations.
 

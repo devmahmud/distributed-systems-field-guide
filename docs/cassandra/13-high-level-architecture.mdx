@@ -18,8 +18,18 @@ Before diving into Cassandra's internals, let's establish the vocabulary and und
 
 **Key difference from relational databases:** Cassandra doesn't store null values. If a row doesn't have a particular column, that column simply doesn't exist for that row. This sparse storage model saves significant space with wide, variable-schema data.
 
-![Components of a Cassandra row](/img/13-01.png)
-_Components of a Cassandra row_
+```mermaid
+flowchart LR
+    subgraph Row["Row (identified by Primary Key)"]
+        direction LR
+        C1["Column 1\nname: value"]
+        C2["Column 2\nname: value"]
+        C3["Column 3\nname: value"]
+        Cn["Column N\nname: value"]
+        C1 --- C2 --- C3 --- Cn
+    end
+    PK["Primary Key"] --> Row
+```
 
 :::warning[NoSQL constraints]
 Cassandra has no joins, no foreign keys, and you can only filter on primary key columns in WHERE clauses (without secondary indexes). You model your tables around your query patterns, not around entity relationships.
@@ -33,8 +43,16 @@ The interesting Cassandra-specific detail is how the **primary key** drives part
 
 ### Primary key = partition key + clustering key
 
-![Parts of a primary key](/img/13-02.png)
-_Parts of a primary key_
+```mermaid
+flowchart LR
+    subgraph PK["PRIMARY KEY (city_id, employee_id)"]
+        direction LR
+        PartKey["Partition Key\ncity_id"]
+        ClustKey["Clustering Key\nemployee_id"]
+    end
+    PartKey -. "determines which node" .-> Node["Node"]
+    ClustKey -. "determines sort order" .-> Sort["Sort Order\nwithin Partition"]
+```
 
 Consider a table with `PRIMARY KEY (city_id, employee_id)`:
 
@@ -43,8 +61,16 @@ Consider a table with `PRIMARY KEY (city_id, employee_id)`:
 | **Partition key** | `city_id` | Determines **which node** stores the data. All rows with the same `city_id` live on the same node. |
 | **Clustering key** | `employee_id` | Determines **sort order within the node**. Within each partition, rows are sorted by `employee_id`. |
 
-![Clustering key](/img/13-03.png)
-_Clustering key_
+```mermaid
+flowchart TD
+    subgraph Partition["Partition: city_id = 100"]
+        direction TB
+        R1["employee_id = 1\nname: Alice"]
+        R2["employee_id = 2\nname: Bob"]
+        R3["employee_id = 3\nname: Carol"]
+    end
+    Note["Rows sorted by\nclustering key\nemployee_id"] -.-> Partition
+```
 
 :::tip[Interview insight]
 The partition key is the most critical modeling decision in Cassandra. A bad partition key leads to hotspots (one node gets all the traffic) or partitions that grow unboundedly. A good partition key distributes data evenly and keeps related queries hitting a single partition.
@@ -54,8 +80,19 @@ The partition key is the most critical modeling decision in Cassandra. A bad par
 
 The partitioner hashes the partition key to determine placement on the ring. Cassandra uses **Murmur3** by default (a fast, well-distributed hash function), producing a 64-bit token in the range $-2^{63}$ to $2^{63} - 1$.
 
-![Distributing data on the Consistent Hashing ring](/img/13-04.png)
-_Distributing data on the Consistent Hashing ring_
+```mermaid
+flowchart TD
+    subgraph Ring["Consistent Hashing Ring"]
+        direction TB
+        N1["Node A\nrange: 0-25"]
+        N2["Node B\nrange: 26-50"]
+        N3["Node C\nrange: 51-75"]
+        N4["Node D\nrange: 76-100"]
+        N1 --> N2 --> N3 --> N4 --> N1
+    end
+    Key["Partition Key"] -- "Murmur3 hash" --> Token["Token = 42"]
+    Token -- "falls in range 26-50" --> N2
+```
 
 :::info[Murmur3]
 Murmur3 is a non-cryptographic hash function optimized for speed and distribution quality. The name comes from its internal operations: multiply-rotate, multiply-rotate. Once a cluster is initialized with a partitioner, it cannot be changed.
@@ -65,7 +102,12 @@ Murmur3 is a non-cryptographic hash function optimized for speed and distributio
 
 A client can connect to **any** Cassandra node. The contacted node becomes the **coordinator** for that request. Because every node knows the full ring topology (via [gossip](/docs/system-design-patterns/91-10-gossip-protocol)), any node can determine which nodes own a particular key and forward the request accordingly.
 
-![Client connecting to the coordinator node](/img/13-05.png)
-_Client connecting to the coordinator node_
+```mermaid
+flowchart LR
+    Client["Client"] --> Coord["Coordinator Node\n(any node)"]
+    Coord --> N1["Replica Node 1"]
+    Coord --> N2["Replica Node 2"]
+    Coord --> N3["Replica Node 3"]
+```
 
 This is identical to [Dynamo's](/docs/dynamo/dynamo-introduction) approach -- no central routing. Any node can coordinate any request.

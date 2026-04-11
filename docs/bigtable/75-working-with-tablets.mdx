@@ -27,9 +27,19 @@ The METADATA table itself can grow large, so BigTable splits it into two levels:
 | **Level 1** | Meta-1 Tablets | One row per data Tablet | Can split across multiple Tablet servers |
 | **Level 2** | Data Tablets | Actual user data | Split automatically at ~100--200 MB |
 
-![Metadata tablets](/img/75-1.png)
-
-_Metadata tablets_
+```mermaid
+flowchart TD
+    CF["Chubby File\n(Root pointer)"] --> M0["Meta-0 Tablet\n(never splits)"]
+    M0 --> M1A["Meta-1 Tablet A"]
+    M0 --> M1B["Meta-1 Tablet B"]
+    M0 --> M1C["Meta-1 Tablet C"]
+    M1A --> D1["Data Tablet 1"]
+    M1A --> D2["Data Tablet 2"]
+    M1B --> D3["Data Tablet 3"]
+    M1B --> D4["Data Tablet 4"]
+    M1C --> D5["Data Tablet 5"]
+    M1C --> D6["Data Tablet 6"]
+```
 
 ### Lookup flow
 
@@ -39,9 +49,22 @@ _Metadata tablets_
 
 The tree depth is always **three** -- guaranteeing bounded lookup cost. The client library **caches** Tablet locations and **prefetches** nearby metadata entries to minimize round trips.
 
-![Control and data flow in BigTable](/img/75-1.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Chubby
+    participant Meta0 as Meta-0 Tablet
+    participant Meta1 as Meta-1 Tablet
+    participant Data as Data Tablet
 
-_Control and data flow in BigTable_
+    Client->>Chubby: 1. Where is Meta-0?
+    Chubby-->>Client: Meta-0 location
+    Client->>Meta0: 2. Where is Meta-1 for my key?
+    Meta0-->>Client: Meta-1 location
+    Client->>Meta1: 3. Where is the data Tablet?
+    Meta1-->>Client: Data Tablet location
+    Client->>Data: 4. Read/Write data
+```
 
 :::tip[Interview angle]
 This three-level indirection is a classic pattern for scalable metadata lookup. Compare it to DNS (root -> TLD -> authoritative) or HDFS (NameNode -> block locations). The key insight: by caching aggressively at the client, most lookups avoid hitting the metadata hierarchy entirely. When asked "how would you locate a shard?", this is a strong answer pattern.

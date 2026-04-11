@@ -22,8 +22,22 @@ The coordinator contacts *all* replicas regardless of consistency level. The wri
 
 When a replica is down, the coordinator stores a **hint** -- the data plus the target node's identity. When the target recovers (detected via [gossip](/docs/system-design-patterns/91-10-gossip-protocol)), the hint is forwarded. See [Hinted Handoff](/docs/system-design-patterns/99-18-hinted-handoff) for the general pattern.
 
-![Hinted handoff](/img/15-01.png)
-_Hinted handoff_
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Coordinator
+    participant Replica1
+    participant Replica2 as Replica 2 (down)
+
+    Client->>Coordinator: Write request
+    Coordinator->>Replica1: Forward write
+    Replica1-->>Coordinator: ACK
+    Coordinator-xReplica2: Forward write (fails)
+    Note over Coordinator: Store hint for Replica 2
+    Coordinator-->>Client: Write acknowledged
+    Note over Replica2: Node recovers
+    Coordinator->>Replica2: Deliver hint (delayed write)
+```
 
 Cassandra-specific details:
 - Hints expire after **3 hours** (configurable). After that, stale data must be repaired via read repair or `nodetool repair`.
@@ -46,15 +60,45 @@ The **Snitch** determines node proximity and latency. For reads, the coordinator
 1. Send the **full data request** to the fastest replica
 2. Send **digest requests** (checksum only) to other replicas needed for the consistency level
 
-![Coordinator node forwards the read request to the fastest server](/img/15-02.png)
-_Coordinator routes the full read to the fastest replica_
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Coordinator
+    participant Fastest as Fastest Replica
+    participant Other as Other Replica
+
+    Client->>Coordinator: Read request (QUORUM)
+    Note over Coordinator: Snitch identifies fastest replica
+    Coordinator->>Fastest: Full data request
+    Coordinator->>Other: Digest request (checksum only)
+    Fastest-->>Coordinator: Full data
+    Other-->>Coordinator: Digest
+    Note over Coordinator: Compare digests
+    Coordinator-->>Client: Return data
+```
 
 If digests don't match, replicas are out of sync. The coordinator reads full data from all replicas, returns the latest to the client, and triggers **[read repair](/docs/system-design-patterns/100-19-read-repair)**.
 
 ### Read repair in Cassandra
 
-![Read repair](/img/15-03.png)
-_Read repair pushes the latest version to stale replicas_
+```mermaid
+sequenceDiagram
+    participant Coordinator
+    participant R1 as Replica 1 (latest)
+    participant R2 as Replica 2 (stale)
+    participant R3 as Replica 3 (stale)
+
+    Note over Coordinator: Digest mismatch detected
+    Coordinator->>R1: Full data request
+    Coordinator->>R2: Full data request
+    Coordinator->>R3: Full data request
+    R1-->>Coordinator: v3 (latest)
+    R2-->>Coordinator: v2 (stale)
+    R3-->>Coordinator: v1 (stale)
+    Note over Coordinator: Return v3 to client
+    Coordinator->>R2: Read repair (send v3)
+    Coordinator->>R3: Read repair (send v3)
+```
 
 - At `ALL`: read repair runs on every read
 - Below `ALL`: runs probabilistically (**10% of reads by default**) to limit performance impact

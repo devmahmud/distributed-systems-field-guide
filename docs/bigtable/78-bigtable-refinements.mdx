@@ -15,9 +15,15 @@ Clients can group multiple column families into a **locality group**. BigTable g
 | **In-memory access** | Clients can declare a locality group as in-memory for frequently accessed, small column families |
 | **Scan efficiency** | Scanning one locality group reads `bytes_in_locality_group`, not `bytes_in_table` |
 
-![Grouping together columns to form locality groups](/img/77-1.png)
-
-_Grouping together columns to form locality groups_
+```mermaid
+flowchart LR
+    Row["Row"] --> LG1["Locality Group 1\n(SSTable A)"]
+    Row --> LG2["Locality Group 2\n(SSTable B)"]
+    LG1 --> CF1["Column Family: personal_info"]
+    LG1 --> CF2["Column Family: contact_info"]
+    LG2 --> CF3["Column Family: work_info"]
+    LG2 --> CF4["Column Family: salary_info"]
+```
 
 :::tip[Interview angle]
 Locality groups are BigTable's answer to the "wide row" problem. If a row has 100 column families but a query only needs 2, reading the entire row wastes I/O. Locality groups ensure that only the relevant SSTables are read. This same concept appears as "column groups" in Cassandra and as "column families" in HBase -- it's a universal optimization for wide-column stores.

@@ -14,7 +14,20 @@ When a client wants to read or write, it first needs to reach a **coordinator** 
 | **Load balancer** | Client sends request to a generic load balancer, which forwards to any Dynamo node | Client is decoupled from ring topology (simpler client) | The selected node might not be on the preference list → extra hop |
 | **Partition-aware client** | Client maintains a copy of the ring and routes directly to the right node | Lower latency (zero-hop DHT) | Client must stay updated on ring changes; less control over load distribution |
 
-![Image](/img/07-01.png)
+```mermaid
+flowchart TD
+    subgraph LB["Strategy 1: Load Balancer"]
+        direction TB
+        C1["Client"] --> L["Load Balancer"]
+        L --> N1["Any Dynamo Node"]
+        N1 -->|"may need\nextra hop"| N2["Correct Node\n(on preference list)"]
+    end
+
+    subgraph PA["Strategy 2: Partition-Aware Client"]
+        direction TB
+        C2["Client\n(has ring copy)"] -->|"direct route\n(zero-hop)"| N3["Correct Node\n(on preference list)"]
+    end
+```
 
 :::info[Zero-hop DHT]
 With a partition-aware client, Dynamo is called a "zero-hop DHT" -- the client contacts the correct node directly, without any intermediate routing. This is the fastest path but requires the client to track the ring state.

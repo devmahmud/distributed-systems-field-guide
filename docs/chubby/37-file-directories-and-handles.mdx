@@ -9,9 +9,17 @@ Every coordination primitive in Chubby -- locks, leader election tokens, configu
 
 Chubby's namespace is a tree of **nodes**, where each node is either a file or a directory. Directories contain lists of child nodes.
 
-![Chubby file system](/img/37-01.png)
-
-_Chubby file system_
+```mermaid
+flowchart TD
+    Root["/ls"] --> Cell["chubby_cell"]
+    Cell --> Dir1["dir_a"]
+    Cell --> Dir2["dir_b"]
+    Dir1 --> F1["file_1\n(lock + data)"]
+    Dir1 --> F2["file_2\n(ephemeral)"]
+    Dir2 --> F3["file_3"]
+    Dir2 --> SubDir["sub_dir"]
+    SubDir --> F4["file_4"]
+```
 
 ## Nodes
 

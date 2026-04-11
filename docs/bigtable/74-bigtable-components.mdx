@@ -5,9 +5,21 @@ sidebar_position: 74
 
 Who does what in a BigTable cluster? The system has a strict division of labor: one master handles metadata and coordination, while many Tablet servers handle all data reads and writes. Understanding this split -- and especially understanding that the master is **not** on the data path -- is key to understanding BigTable's scalability.
 
-![BigTable architecture"](/img/74-1.png)
-
-_BigTable architecture_
+```mermaid
+flowchart TD
+    CL["Client Library"] -->|"data read/write"| TS1["Tablet Server 1"]
+    CL -->|"data read/write"| TS2["Tablet Server 2"]
+    CL -->|"data read/write"| TSN["Tablet Server N"]
+    CL -->|"metadata ops"| M["Master Server"]
+    M -->|"assign tablets"| TS1
+    M -->|"assign tablets"| TS2
+    M -->|"assign tablets"| TSN
+    M -->|"master election\nserver discovery"| Chubby["Chubby"]
+    TS1 -->|"SSTables + logs"| GFS["GFS"]
+    TS2 -->|"SSTables + logs"| GFS
+    TSN -->|"SSTables + logs"| GFS
+    M -->|"GC files"| GFS
+```
 
 ## Component overview
 

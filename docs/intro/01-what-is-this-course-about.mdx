@@ -15,7 +15,25 @@ Instead of teaching distributed systems theory in isolation, we take a different
 
 Here's the key insight: once you deeply understand how one well-designed distributed system works, every other system starts to feel familiar. That's because they all draw from the same pool of fundamental patterns -- consistent hashing, quorum-based replication, write-ahead logs, gossip protocols. The systems change, but the patterns repeat.
 
-![Image](/img/intro-001.webp)
+```mermaid
+flowchart TD
+    subgraph Systems["Part 1: System Case Studies"]
+        direction LR
+        DY["Dynamo"] --- CA["Cassandra"] --- BT["BigTable"]
+        KF["Kafka"] --- GF["GFS"] --- HD["HDFS"]
+        CH["Chubby"]
+    end
+
+    subgraph Patterns["Part 2: Design Patterns"]
+        direction LR
+        P1["Consistent Hashing"] --- P2["Quorum"] --- P3["WAL"]
+        P4["Vector Clocks"] --- P5["Gossip"] --- P6["Bloom Filters"]
+        P7["...and 14 more"]
+    end
+
+    Systems -->|"extract common techniques"| Patterns
+    Patterns -->|"recognize in every system"| Systems
+```
 
 ## What to expect
 

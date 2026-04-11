@@ -19,9 +19,16 @@ At Google, a single Chubby master has served **90,000+ clients** simultaneously.
 
 A proxy server sits between clients and the Chubby master, handling KeepAlives and read requests on the master's behalf.
 
-![Chubby proxies](/img/43-01.png)
-
-_Chubby proxies_
+```mermaid
+flowchart TD
+    C1["Client 1"] --> P["Proxy Server"]
+    C2["Client 2"] --> P
+    C3["Client N"] --> P
+    P -->|"consolidated\nKeepAlives"| Master["Chubby Master"]
+    P -->|"cache misses\n& writes"| Master
+    P -.->|"cached reads"| C1
+    P -.->|"cached reads"| C2
+```
 
 | Operation | With proxy | Without proxy |
 |-----------|-----------|---------------|

@@ -16,9 +16,19 @@ When a client wants to read a file, how does it find the right data across a clu
 | 5 | Client -> ChunkServer | Sends a read request to the **closest replica**, specifying the chunk handle and byte range |
 | 6 | ChunkServer -> Client | Returns the requested data |
 
-![The anatomy of a read operation](/img/50-1.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Master
+    participant CS as Closest ChunkServer
 
-_The anatomy of a read operation_
+    Client->>Client: Translate file name + byte offset to chunk index
+    Client->>Master: File name + chunk index
+    Master-->>Client: Chunk handle + replica locations
+    Client->>Client: Cache metadata
+    Client->>CS: Read request (chunk handle + byte range)
+    CS-->>Client: Return data
+```
 
 ## Key optimizations
 

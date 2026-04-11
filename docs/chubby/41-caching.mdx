@@ -30,9 +30,25 @@ When a write arrives, Chubby must invalidate every client's cached copy **before
 6. The master replicates the update to other replicas via Paxos ([quorum](/docs/system-design-patterns/84-3-quorum) acknowledgment required).
 7. After majority acknowledgment from replicas, the master confirms the write to the originating client.
 
-![Cache invalidation](/img/41-01.png)
+```mermaid
+sequenceDiagram
+    participant Writer as Writing Client
+    participant Master as Chubby Master
+    participant C1 as Client 1 (cached)
+    participant C2 as Client 2 (cached)
+    participant Replicas as Replicas
 
-_Cache invalidation_
+    Writer->>Master: 1. Modify file
+    Master->>Master: 2. Block modification
+    Master->>C1: 3. Invalidate cache (via KeepAlive)
+    Master->>C2: 3. Invalidate cache (via KeepAlive)
+    C1-->>Master: 4. ACK invalidation
+    C2-->>Master: 4. ACK invalidation
+    Master->>Master: 5. Apply modification
+    Master->>Replicas: 6. Replicate via Paxos
+    Replicas-->>Master: 7. Majority ACK
+    Master-->>Writer: 8. Confirm write
+```
 
 :::tip[Interview angle]
 Chubby's invalidation protocol is a textbook example of **write-through, invalidate-on-write caching** in a distributed system. The key insight: the master blocks the write until all cached copies are invalidated. This guarantees linearizability but adds write latency. In interviews, contrast this with eventually consistent caches (like Dynamo) where writes proceed immediately but readers may see stale data.

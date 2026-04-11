@@ -19,9 +19,18 @@ BigTable does not implement its own storage layer or its own distributed coordin
 
 In BigTable's context: SSTables are divided into blocks, and those blocks are stored as GFS chunks on ChunkServers. This means BigTable gets **durable, replicated storage** without managing replication itself.
 
-![High-level architecture of GFS](/img/73-1.png)
-
-_High-level architecture of GFS_
+```mermaid
+flowchart TD
+    Client["GFS Client"] -->|"metadata requests"| Master["GFS Master\n(metadata)"]
+    Client -->|"read/write data"| CS1["ChunkServer 1"]
+    Client -->|"read/write data"| CS2["ChunkServer 2"]
+    Client -->|"read/write data"| CS3["ChunkServer 3"]
+    Master -->|"manages chunks"| CS1
+    Master -->|"manages chunks"| CS2
+    Master -->|"manages chunks"| CS3
+    CS1 ---|"replication"| CS2
+    CS2 ---|"replication"| CS3
+```
 
 For a detailed discussion, see [GFS](/docs/gfs/google-file-system-introduction).
 
@@ -52,9 +61,16 @@ BigTable's dependency on Chubby is total. If Chubby is unavailable for an extend
 | **Schema storage** | Column family information for each table lives in Chubby |
 | **Access control** | ACLs stored as Chubby files |
 
-![High-level architecture of Chubby](/img/73-2.png)
-
-_High-level architecture of Chubby_
+```mermaid
+flowchart TD
+    C1["Client 1"] --> Master["Chubby Master"]
+    C2["Client 2"] --> Master
+    C3["Client N"] --> Master
+    Master ---|"Paxos consensus"| R1["Replica 1"]
+    Master ---|"Paxos consensus"| R2["Replica 2"]
+    Master ---|"Paxos consensus"| R3["Replica 3"]
+    Master ---|"Paxos consensus"| R4["Replica 4"]
+```
 
 :::tip[Interview angle]
 BigTable's reliance on Chubby illustrates the **separation of concerns** principle in distributed systems. Rather than embedding consensus into BigTable, Google built one lock service (Chubby) and reused it across BigTable, GFS, and MapReduce. When asked about coordination in a system design interview, propose a similar pattern: use a dedicated coordination service (ZooKeeper, etcd, Chubby) rather than baking consensus into every component.

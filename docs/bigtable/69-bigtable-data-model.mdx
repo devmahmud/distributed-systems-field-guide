@@ -9,9 +9,17 @@ How do you organize petabytes of structured data so that any cell is accessible 
 
 Traditional databases identify every cell by its row ID and column name:
 
-![Two-dimensional layout of a traditional database](/img/69-1.png)
-
-_Two-dimensional layout of a traditional database_
+```mermaid
+flowchart LR
+    subgraph Table["Traditional 2D Table"]
+        direction TB
+        R1["Row 1"] --> C1A["Col A: val"] & C1B["Col B: val"]
+        R2["Row 2"] --> C2A["Col A: val"] & C2B["Col B: val"]
+        R3["Row 3"] --> C3A["Col A: val"] & C3B["Col B: val"]
+    end
+    ID["Row ID"] --> Table
+    CN["Column Name"] --> Table
+```
 
 BigTable's **four-dimensional data model** uses:
 
@@ -22,9 +30,15 @@ BigTable's **four-dimensional data model** uses:
 | **Column qualifier** | Identifies a specific column within a family |
 | **Timestamp** | Versions each cell value (64-bit, real time or client-assigned) |
 
-![BigTable's four-dimensional data model](/img/69-2.png)
-
-_BigTable's four-dimensional data model_
+```mermaid
+flowchart TD
+    RK["Row Key"] --> Cell["Cell Contents"]
+    CF["Column Family"] --> CQ["Column Qualifier"] --> Cell
+    TS["Timestamp\n(version)"] --> Cell
+    Cell --> V1["Value @ t1"]
+    Cell --> V2["Value @ t2"]
+    Cell --> V3["Value @ t3"]
+```
 
 Data is indexed by row key, column key, and timestamp. Accessing a cell requires all three:
 
@@ -50,9 +64,16 @@ Column keys are grouped into **column families**. All data in a family is typica
 
 The following figure shows row `294` with two column families (`personal_info` and `work_info`) and three columns under `personal_info`:
 
-![Column families](/img/69-3.png)
-
-_Column families_
+```mermaid
+flowchart LR
+    Row294["Row 294"] --> PI["personal_info\n(Column Family)"]
+    Row294 --> WI["work_info\n(Column Family)"]
+    PI --> Name["personal_info:name"]
+    PI --> Email["personal_info:email"]
+    PI --> Phone["personal_info:phone"]
+    WI --> Dept["work_info:dept"]
+    WI --> Title["work_info:title"]
+```
 
 | Rule | Detail |
 |------|--------|

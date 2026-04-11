@@ -36,9 +36,21 @@ Because the Standby NameNode has the latest EditLog entries and an up-to-date bl
 
 If all Standbys happen to be down when the Active fails, an administrator can still cold-start a Standby -- no worse than the non-HA case.
 
-![HDFS high availability architecture](/img/65-1.png)
-
-_HDFS high availability architecture_
+```mermaid
+flowchart TD
+    ANN[Active NameNode] -->|Writes edits| QJM[Shared EditLog\nQuorum Journal Manager]
+    SNN[Standby NameNode] -->|Reads & replays edits| QJM
+    ZK[ZooKeeper Ensemble] -.->|Leader election| ZKFC1[ZKFC]
+    ZK -.->|Leader election| ZKFC2[ZKFC]
+    ZKFC1 --- ANN
+    ZKFC2 --- SNN
+    DN1[DataNode 1] -->|BlockReport| ANN
+    DN1 -->|BlockReport| SNN
+    DN2[DataNode 2] -->|BlockReport| ANN
+    DN2 -->|BlockReport| SNN
+    DN3[DataNode 3] -->|BlockReport| ANN
+    DN3 -->|BlockReport| SNN
+```
 
 ### ZooKeeper and the Failover Controller
 

@@ -21,7 +21,27 @@ Dynamo uses [gossip protocol](/docs/system-design-patterns/91-10-gossip-protocol
 
 This means any new information (a node joining, a node failing, a token reassignment) propagates through the entire cluster in **O(log N)** rounds. For a 100-node cluster, that's about 7 seconds.
 
-![Image](/img/09-01.png)
+```mermaid
+sequenceDiagram
+    participant A as Node A
+    participant B as Node B
+    participant C as Node C
+    participant D as Node D
+
+    Note over A,D: Round 1
+    A->>B: Exchange state
+    C->>D: Exchange state
+
+    Note over A,D: Round 2
+    B->>C: Exchange state
+    D->>A: Exchange state
+
+    Note over A,D: Round 3
+    A->>C: Exchange state
+    B->>D: Exchange state
+
+    Note over A,D: After O(log N) rounds,<br/>all nodes converge on<br/>the same cluster state
+```
 
 ## Seed nodes: preventing logical partitions
 

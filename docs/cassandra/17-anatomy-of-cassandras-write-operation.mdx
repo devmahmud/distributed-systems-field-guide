@@ -17,8 +17,18 @@ The first thing a node does with a write is append it to the **commit log** -- a
 
 The commit log is append-only and sequential -- the fastest possible disk operation.
 
-![Cassandra's write path](/img/17-01.png)
-_Cassandra's write path_
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Node as Cassandra Node
+    participant CL as Commit Log
+    participant MT as MemTable
+
+    Client->>Node: Write request
+    Node->>CL: 1. Append to commit log (disk)
+    Node->>MT: 2. Write to MemTable (memory)
+    Node-->>Client: 3. Acknowledge
+```
 
 ## Step 2: MemTable
 
@@ -33,8 +43,13 @@ After the commit log, data goes to the **MemTable** -- an in-memory, sorted data
 
 After writing to both the commit log and MemTable, the node acknowledges success to the coordinator.
 
-![Storing data to commit log and MemTable](/img/17-02.png)
-_Storing data to commit log and MemTable_
+```mermaid
+flowchart LR
+    Write["Write"] --> CL["Commit Log\n(disk, sequential append)"]
+    Write --> MT["MemTable\n(memory, sorted)"]
+    CL -. "durability" .-> Recovery["Crash Recovery"]
+    MT -. "fast access" .-> Reads["Serve Reads"]
+```
 
 ## Step 3: SSTable flush
 
@@ -49,8 +64,19 @@ Immutability is key to Cassandra's write performance. Since SSTables are never m
 
 The current state of any Cassandra table is the **union** of its MemTable (in memory) and all its SSTables (on disk). Reads must check both.
 
-![Anatomy of Cassandra's write path](/img/17-03.png)
-_Anatomy of Cassandra's write path_
+```mermaid
+flowchart TD
+    Client["Client"] --> Coord["Coordinator Node"]
+    Coord --> Node["Replica Node"]
+    Node --> CL["1. Commit Log\n(append, disk)"]
+    Node --> MT["2. MemTable\n(sorted, memory)"]
+    MT -- "threshold reached" --> Flush["3. Flush to SSTable\n(immutable, disk)"]
+    Flush --> SS1["SSTable 1"]
+    Flush --> SS2["SSTable 2"]
+    SS1 & SS2 -- "background" --> Compact["4. Compaction\n(merge SSTables)"]
+    Compact --> SSMerged["Merged SSTable"]
+    CL -. "entries removed\nafter flush" .-> Flush
+```
 
 :::tip[Why writes are so fast]
 Every step in the write path is **sequential I/O**: commit log append → MemTable insert (memory, sorted) → SSTable flush (sequential write). No reads. No seeks. No random access. This is why Cassandra can achieve hundreds of thousands of writes per second per node.

@@ -52,9 +52,15 @@ Disk failure on the NameNode is catastrophic -- without metadata, there is no wa
 | **Multi-copy persistence** | NameNode writes FsImage and EditLog to both a local disk and a remote NFS mount. Updates are synchronous and atomic. | Slightly reduces metadata transaction throughput, but HDFS workloads are data-intensive, not metadata-intensive |
 | **Secondary NameNode** | A separate process that periodically merges FsImage with EditLog to prevent the EditLog from growing unboundedly | Does **not** provide failover -- its state always lags behind the primary. On primary failure, data loss is likely |
 
-![Role of primary and secondary NameNode](/img/64-1.png)
-
-_Role of primary and secondary NameNode_
+```mermaid
+flowchart TD
+    PNN[Primary NameNode] -->|Writes| EL[EditLog]
+    PNN -->|Periodic checkpoint| FSI[FsImage]
+    SNN[Secondary NameNode] -->|Fetches| EL
+    SNN -->|Fetches| FSI
+    SNN -->|Merges FsImage + EditLog| SNN
+    SNN -->|Returns merged\nFsImage| PNN
+```
 
 :::warning
 The Secondary NameNode is **not** a backup NameNode despite its misleading name. It only helps with checkpointing. If the primary NameNode dies, the Secondary NameNode's state is stale and data loss is nearly inevitable. For true high availability, you need [HDFS HA](/docs/hdfs/hdfs-high-availability-ha).

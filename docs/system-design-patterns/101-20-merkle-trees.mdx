@@ -32,8 +32,19 @@ A **Merkle tree** (also called a hash tree) is a binary tree where:
 4. Continue recursing until you reach the leaf nodes that differ
 5. Transfer only the differing records
 
-![Merkle tree](/img/merkle-tree.png)
-_Merkle tree_
+```mermaid
+graph TD
+    Root["Root Hash\nH(H12 + H34)"] --> H12["H12\nH(H1 + H2)"]
+    Root --> H34["H34\nH(H3 + H4)"]
+    H12 --> H1["H1\nhash(Block 1)"]
+    H12 --> H2["H2\nhash(Block 2)"]
+    H34 --> H3["H3\nhash(Block 3)"]
+    H34 --> H4["H4\nhash(Block 4)"]
+    H1 --> B1["Data Block 1"]
+    H2 --> B2["Data Block 2"]
+    H3 --> B3["Data Block 3"]
+    H4 --> B4["Data Block 4"]
+```
 
 ### Why this is efficient
 

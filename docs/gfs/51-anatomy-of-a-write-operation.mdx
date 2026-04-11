@@ -53,9 +53,31 @@ GFS splits data writing into two distinct phases that decouple **data flow** fro
 | 6 | Secondaries -> Primary | Acknowledge completion |
 | 7 | Primary -> Client | Reply with success or error |
 
-![The anatomy of a write operation](/img/51-1.png)
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Master
+    participant Primary
+    participant Secondary1 as Secondary 1
+    participant Secondary2 as Secondary 2
 
-_The anatomy of a write operation_
+    Note over Client, Secondary2: Phase 1 -- Data Flow
+    Client->>Master: 1. Who holds the lease? Where are replicas?
+    Master-->>Client: 2. Primary + secondary locations
+    Client->>Primary: 3. Push data (nearest replica)
+    Primary->>Secondary1: 3. Forward data (chain)
+    Secondary1->>Secondary2: 3. Forward data (chain)
+    Secondary2-->>Client: All replicas ACK data receipt
+
+    Note over Client, Secondary2: Phase 2 -- Control Flow
+    Client->>Primary: 4. Write request
+    Primary->>Primary: Assign serial number, apply mutation
+    Primary->>Secondary1: 5. Forward mutation (serial order)
+    Primary->>Secondary2: 5. Forward mutation (serial order)
+    Secondary1-->>Primary: 6. ACK
+    Secondary2-->>Primary: 6. ACK
+    Primary-->>Client: 7. Success / Error
+```
 
 ## Why separate data flow from control flow?
 

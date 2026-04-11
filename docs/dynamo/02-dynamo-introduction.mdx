@@ -47,17 +47,6 @@ The Dynamo design was hugely influential. It directly inspired:
 
 If you understand Dynamo deeply, you already understand the foundation of half the NoSQL databases in production today.
 
-## Designing a key-value store (video)
-
-Here is a video discussing how to design a key-value store:
-
-<iframe
-  width="720"
-  height="480"
-  src="https://www.youtube.com/embed/sjiX9BE_36I?si=5olB_VfLbr40n8gd"
-  allowFullScreen
-></iframe>
-
 ## Design goals
 
 | Goal | What it means | Why it matters |
@@ -67,7 +56,23 @@ Here is a video discussing how to design a key-value store:
 | **Decentralized** | No leader node, no single point of failure | A leader is a bottleneck and a risk |
 | **Eventually consistent** | Writes propagate asynchronously; reads may see stale data briefly | The price of being always-writable |
 
-![Image](/img/02-01.png)
+```mermaid
+flowchart TD
+    Client["Client Request"]
+    Client --> Dynamo["Dynamo Cluster"]
+
+    subgraph Dynamo["Dynamo Design Goals"]
+        HA["High Availability\nAlways respond,\neven during failures"]
+        SC["Scalability\nAdd nodes for\nproportional capacity"]
+        DC["Decentralized\nNo leader node,\nno single point of failure"]
+        EC["Eventually Consistent\nWrites propagate async;\nreads may see stale data"]
+    end
+
+    HA --- OR["Optimistic Replication"]
+    SC --- CH["Consistent Hashing"]
+    DC --- GP["Gossip Protocol"]
+    EC --- VC["Vector Clocks +\nConflict Resolution"]
+```
 
 :::tip[The key trade-off]
 Dynamo uses **optimistic replication** -- it accepts writes without waiting for all replicas to confirm. This makes writes fast and highly available, but means different nodes can temporarily have different versions of the same data. Dynamo resolves these conflicts later, during reads.

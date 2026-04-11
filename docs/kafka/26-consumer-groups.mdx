@@ -13,8 +13,23 @@ A consumer group is a set of consumers that **cooperatively** consume a topic. K
 - Each consumer may be assigned **multiple** partitions
 - Messages in a partition are processed in order by a single consumer
 
-![How Kafka distributes partitions to consumers within a consumer group](/img/26-01.png)
-_How Kafka distributes partitions to consumers within a consumer group_
+```mermaid
+flowchart LR
+    subgraph Topic
+        P0[Partition 0]
+        P1[Partition 1]
+        P2[Partition 2]
+        P3[Partition 3]
+    end
+    subgraph Consumer Group
+        C1[Consumer 1]
+        C2[Consumer 2]
+    end
+    P0 --> C1
+    P1 --> C1
+    P2 --> C2
+    P3 --> C2
+```
 
 ## Partition assignment rules
 
