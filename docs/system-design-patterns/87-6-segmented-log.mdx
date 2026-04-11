@@ -3,21 +3,45 @@ title: '6 Segmented Log'
 sidebar_position: 87
 ---
 
-Let's learn about segmented log and its usage.
+Your [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) has been running for months. It's now a single, multi-gigabyte file. Startup takes forever because the system replays the entire log. Purging old entries requires rewriting the whole file. Searching for a specific entry means scanning from the beginning.
 
 ## Background
 
-A single log can become difficult to manage. As the file grows, it can also become a performance bottleneck, especially when it is read at the startup. Older logs need to be cleaned up periodically or, in some cases, merged. Doing these operations on a single large file is difficult to implement.
+A WAL is essential for durability, but a single, ever-growing log file creates practical problems:
+
+- **Slow startup** -- replaying the entire log from scratch takes longer as it grows
+- **Difficult cleanup** -- you can't easily delete old entries from the middle of a file
+- **Performance degradation** -- a single huge file makes seeking, rotating, and managing the log expensive
+- **Error-prone operations** -- truncating or compacting a single large file is risky
 
 ## Definition
 
-Break down the log into smaller segments for easier management.
+Instead of one monolithic log file, **split the log into smaller, fixed-size segments**. New writes go to the current active segment. When it reaches a size or time threshold, it's closed and a new segment begins. Old segments can be independently cleaned up, archived, or deleted.
 
-## Solution
+## How it works
 
-A single log file is split into multiple parts, such that the log data is divided into equal-sized log segments. The system can roll the log based on a rolling policy - either a configurable period of time (e.g., every 4 hours) or a configurable maximum size (e.g., every 1GB).
+1. The system writes to the **active segment** (the newest one)
+2. When the active segment reaches a threshold (e.g., 1GB or 4 hours), it's **sealed** (made read-only) and a new active segment is created
+3. Sealed segments can be independently:
+   - **Deleted** -- if all their data has been flushed elsewhere or is beyond the retention window
+   - **Archived** -- moved to cold storage
+   - **Compacted** -- merged with other segments to remove duplicate or superseded entries
+
+| Aspect | Single log file | Segmented log |
+|--------|----------------|---------------|
+| Cleanup | Rewrite entire file | Delete individual segments |
+| Startup recovery | Replay entire log | Replay only recent segments (older data is in checkpoints) |
+| Disk management | One growing file | Many small, manageable files |
+| Concurrent access | Lock contention on single file | Old segments are immutable (no locks needed) |
 
 ## Examples
 
-- **Cassandra** uses the segmented log strategy to split its commit log into multiple smaller files instead of a single large file for easier operations. As we know, when a node receives a write operation, it immediately writes the data to a commit log. As the Commit Log grows in size and reaches its threshold in size, a new commit log is created. Hence, over time, several commit logs will exist, each of which is called a segment. Commit log segments reduce the number of seeks needed to write to disk. Commit log segments are truncated when Cassandra has flushed corresponding data to SSTables. A commit log segment can be **archived**, **deleted**, or **recycled** once all its data has been flushed to SSTables.
-- **Kafka** uses log segmentation to implement storage for its partitions. As Kafka regularly needs to find messages on disk for purging, a single long file could be a performance bottleneck and error-prone. For easier management and better performance, the partition is split into segments.
+### Cassandra
+[Cassandra](/docs/cassandra/cassandra-introduction) splits its commit log into segments. When a segment's data has been fully flushed from the MemTable to SSTables, that segment can be archived, deleted, or recycled. This prevents the commit log from growing unboundedly and reduces disk seeks.
+
+### Kafka
+[Kafka](/docs/kafka/kafka-introduction) uses segmented logs for each partition. Each partition's log is split into fixed-size segment files. Kafka needs to regularly find messages on disk for purging (based on retention policy), and segmented files make this efficient -- delete an entire segment instead of editing a single large file. Segments also enable Kafka's time-based and size-based log compaction.
+
+:::tip[Interview angle]
+Segmented log is the natural follow-up whenever you mention write-ahead logs in an interview. The interviewer may ask "What happens when the log gets too large?" The answer: split it into segments, use checkpoints so you only replay recent segments, and independently clean up old ones. This shows you think about operational concerns, not just correctness.
+:::

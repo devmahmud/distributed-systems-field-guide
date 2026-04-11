@@ -1,68 +1,174 @@
-/**
- * CSS files with the .module.css suffix will be treated as CSS modules
- * and scoped locally.
- */
-
 .heroBanner {
-  padding: 4rem 0;
-  position: relative;
-  overflow: hidden;
+  padding: 4rem 0 3rem;
+  text-align: center;
+  background: var(--ifm-color-emphasis-100);
 }
 
-.heroContent {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3rem;
-  text-align: left;
+[data-theme='dark'] .heroBanner {
+  background: var(--ifm-color-emphasis-200);
 }
 
-.heroText {
-  flex: 1;
-  min-width: 0;
-}
-
-.heroImage {
-  flex-shrink: 0;
-  width: 280px;
-  height: auto;
-  border-radius: 8px;
-}
-
-.buttons {
-  display: flex;
-  align-items: center;
-  margin-top: 1rem;
-}
-
-.main {
-  padding-bottom: 2rem;
-}
-
-.main section h2 {
-  margin-bottom: 0.75rem;
-}
-
-.main section p {
+.heroTitle {
+  font-size: 2.8rem;
   margin-bottom: 1rem;
+}
+
+.heroSubtitle {
+  font-size: 1.2rem;
+  max-width: 640px;
+  margin: 0 auto 2rem;
+  color: var(--ifm-font-color-secondary);
+  line-height: 1.6;
+}
+
+.heroCtas {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* Sections */
+.section {
+  padding: 3rem 0;
+}
+
+.sectionSubtitle {
+  color: var(--ifm-font-color-secondary);
+  font-size: 1.05rem;
+  max-width: 600px;
+  margin-bottom: 2rem;
+}
+
+.sectionCta {
+  margin-top: 1.5rem;
+}
+
+.sectionCta a {
+  font-weight: 600;
+}
+
+/* System cards grid */
+.systemGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.systemCard {
+  display: block;
+  padding: 1.25rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 8px;
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.systemCard:hover {
+  border-color: var(--ifm-color-primary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  text-decoration: none;
+  color: inherit;
+}
+
+.systemCard h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+
+.systemCard p {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  color: var(--ifm-font-color-secondary);
+  line-height: 1.5;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.tag {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  background: var(--ifm-color-emphasis-200);
   color: var(--ifm-font-color-secondary);
 }
 
-@media screen and (max-width: 996px) {
+/* Pattern grid */
+.patternGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 1.25rem;
+}
+
+.patternGroup h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ifm-font-color-secondary);
+}
+
+.patternGroup ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.patternGroup li {
+  margin-bottom: 0.35rem;
+}
+
+.patternGroup li a {
+  font-size: 0.95rem;
+}
+
+/* Feature grid (why section) */
+.whySection {
+  border-top: 1px solid var(--ifm-color-emphasis-200);
+  padding-bottom: 4rem;
+}
+
+.featureGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 2rem;
+}
+
+.feature h3 {
+  font-size: 1.05rem;
+  margin-bottom: 0.5rem;
+}
+
+.feature p {
+  color: var(--ifm-font-color-secondary);
+  font-size: 0.95rem;
+  line-height: 1.6;
+  margin: 0;
+}
+
+@media screen and (max-width: 768px) {
   .heroBanner {
-    padding: 2rem 1rem;
+    padding: 2.5rem 1rem 2rem;
   }
 
-  .heroContent {
-    flex-direction: column;
-    text-align: center;
+  .heroTitle {
+    font-size: 2rem;
   }
 
-  .heroImage {
-    width: 220px;
+  .heroSubtitle {
+    font-size: 1.05rem;
   }
 
-  .buttons {
-    justify-content: center;
+  .systemGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .patternGrid {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

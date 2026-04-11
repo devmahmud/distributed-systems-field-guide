@@ -1,20 +1,69 @@
 ---
-title: 'Summary Chubby'
+title: 'Summary: Chubby'
 sidebar_position: 44
 ---
 
-Here is a summary of system design patterns used in Chubby.
+## The big picture
 
-- **Write-Ahead Log**: For fault tolerance and to handle a master crash, all database transactions are stored in a transaction log.
-- **Quorum**: To ensure strong consistency, Chubby master sends all write requests to the replicas. After receiving acknowledgments from the majority of replicas in the cell, the master sends an acknowledgment to the client who initiated the write.
-- **Generation clock**: To disregard requests from the previous master, every newly-elected master in Chubby uses 'Epoch number', which is simply a monotonically increasing number to indicate a server's generation. This means if the old master had an epoch number of '1', the new one would have '2'. This ensures that the new master will not respond to any old request which was sent to the previous master.
-- **Lease**: Chubby clients maintain a time-bound session lease with the master. During this time interval, the master guarantees to not terminate the session unilaterally.
+Chubby solves one of the most fundamental problems in distributed computing: **how do distributed nodes agree on anything?** Leader election, configuration management, service discovery, distributed locking -- all of these reduce to consensus, and consensus is hard.
+
+Chubby's contribution isn't algorithmic (it uses Paxos, which was already well-known). Its contribution is **practical**: wrap a complex consensus algorithm in a simple, familiar interface that looks like a file system with locks. This made distributed consensus accessible to every team at Google without requiring them to implement Paxos themselves.
+
+The same insight drove Apache ZooKeeper, Chubby's open-source spiritual successor.
+
+## Architecture at a glance
+
+| Component | Role |
+|-----------|------|
+| **Chubby cell** | A cluster of typically 5 replicas, one of which is the master |
+| **Master** | Handles all reads and writes; elected via Paxos |
+| **Replicas** | Participate in Paxos consensus; take over if master fails |
+| **Clients** | Maintain sessions with the master via KeepAlive (lease) messages |
+
+**Key property:** All writes go through Paxos (majority must agree). Reads are served by the master alone (fast, since the master is always up-to-date).
+
+## How Chubby uses system design patterns
+
+| Problem | Pattern | How Chubby uses it |
+|---------|---------|-------------------|
+| Surviving master crashes | [Write-ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) | All transactions logged before being applied |
+| Ensuring write consistency | [Quorum](/docs/system-design-patterns/84-3-quorum) | Writes require majority acknowledgment (Paxos) |
+| Preventing zombie masters | [Split-brain](/docs/system-design-patterns/93-12-split-brain) (Epoch number) | Each new master gets a higher epoch; old master's requests are rejected |
+| Managing client sessions | [Lease](/docs/system-design-patterns/89-8-lease) | Time-bound session leases; expired sessions lose all locks and cached data |
+| Preventing stale master access | [Fencing](/docs/system-design-patterns/94-13-fencing) | Lease expiry acts as soft fencing -- old master loses authority |
+
+## Chubby's four roles
+
+| Role | How Chubby serves it | Who uses it |
+|------|---------------------|-------------|
+| **Leader election** | Nodes compete for a lock; winner is leader | GFS master, BigTable master |
+| **Naming service** | Consistent, instantly-updated file hierarchy replaces DNS | Google-internal service discovery |
+| **Metadata storage** | Unix-style small file storage | BigTable schema, GFS metadata, ACLs |
+| **Distributed locking** | Coarse-grained locks with sequencers | Cross-service coordination |
+
+:::tip[Why coarse-grained?]
+Chubby is designed for locks held for **hours or days** (like "who is the leader"), not milliseconds (like "lock this database row"). Fine-grained locking at Chubby's scale would generate too much traffic and latency. If you need fine-grained locks, use a different mechanism closer to the data.
+:::
+
+## Quick reference card
+
+| Property | Value |
+|----------|-------|
+| **Type** | Distributed coordination / lock service |
+| **CAP classification** | CP -- linearizable consistency via Paxos |
+| **Architecture** | 5-replica cell, single master |
+| **Consistency** | Linearizable (reads always see latest write) |
+| **Data size** | Small objects only (kilobytes) |
+| **Lock granularity** | Coarse-grained (held for long periods) |
+| **Session management** | Time-bound leases with KeepAlive renewals |
+| **Consensus algorithm** | Paxos |
+| **Open-source equivalent** | Apache ZooKeeper |
 
 ## References and further reading
 
-- [Chubby paper](https://research.google/pubs/pub27897/)
-- [Chubby architecture video](https://www.youtube.com/watch?v=PqItueBaiRg)
-- [Chubby vs. ZooKeeper](https://www.youtube.com/watch?v=zokwJeukDrI)
+- [Chubby paper](https://research.google/pubs/pub27897/) -- the original 2006 paper
+- [Chubby architecture (video)](https://www.youtube.com/watch?v=PqItueBaiRg)
+- [Chubby vs. ZooKeeper (video)](https://www.youtube.com/watch?v=zokwJeukDrI)
 - [Hierarchical Chubby](https://www.scs.stanford.edu/17au-cs244b/labs/projects/bohn_dauterman.pdf)
-- [Bigtable](https://research.google/pubs/pub27898/)
-- [Google File System](https://research.google/pubs/pub51/)
+- [GFS paper](https://research.google/pubs/pub51/)
+- [BigTable paper](https://research.google/pubs/pub27898/)

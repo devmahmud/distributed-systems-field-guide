@@ -1,100 +1,77 @@
 ---
-title: 'Anatomy of Cassandras Read Operation'
+title: "Anatomy of Cassandra's Read Operation"
 sidebar_position: 18
 ---
 
-Let’s explore Cassandra’s read path.
+Reads in Cassandra are more complex than writes. The data might be in the MemTable, one of many SSTables, or spread across both. Cassandra uses several layers of caching and indexing to make this efficient.
 
-Let's dig deeper into the components involved in Cassandra's read path.
+## Caching layers
 
-## Caching
-
-To boost read performance, Cassandra provides three optional forms of caching:
-
-1.  **Row cache:** The row cache, caches frequently read (or hot) rows. It stores a complete data row, which can be returned directly to the client if requested by a read operation. This can significantly speed up read access for frequently accessed rows, at the cost of more memory usage.
-2.  **Key cache:** Key cache stores a map of recently read partition keys to their SSTable offsets. This facilitates faster read access into SSTables stored on disk and improves the read performance. Key cache takes little memory compared to row cache (where the whole row is stored in memory) and provides a considerable improvement for read operations.
-3.  **Chunk cache:** Chunk cache is used to store uncompressed chunks of data read from SSTable files that are accessed frequently.
+| Cache | What it stores | Trade-off |
+|-------|---------------|-----------|
+| **Row cache** | Complete rows for hot data | Highest read speed; highest memory cost |
+| **Key cache** | Partition key → SSTable offset mappings | Low memory cost; big read performance improvement |
+| **Chunk cache** | Uncompressed SSTable data blocks | Speeds up frequently accessed SSTable regions |
 
 ## Reading from MemTable
 
-As we know, data is sorted by the partition key and the clustering columns. Let's take an example. Here we have two partitions of a table with partition keys '2' and '5'. The clustering columns are the state and city names. When a read request comes in, the node performs a binary search on the partition key to find the required partition and then return the row.
-
-Here is the summary of Cassandra's read path:
+Data in the MemTable is sorted by partition key and clustering columns. A read performs a **binary search** on the partition key, then returns the matching row. Fast and straightforward.
 
 ![Reading data from MemTable](/img/18-01.png)
-
 _Reading data from MemTable_
 
 ![Anatomy of Cassandra's read path](/img/18-02.png)
-
 _Anatomy of Cassandra's read path_
 
-## Reading from SSTable
+## Reading from SSTables
 
-### Bloom filters
+This is where it gets interesting. There can be many SSTables per table, and the data might be in any of them.
 
-Each SStable has a
+### Step 1: Bloom filter check
 
-**Bloom filter** associated with it, which tells if a particular key is present in it or not. Bloom filters are used to boost the performance of read operations. Bloom filters are very fast, non-deterministic algorithms for testing whether an element is a member of a set. They are non-deterministic because it is possible to get a false-positive read from a Bloom filter, but false-negative is not possible. Bloom filters work by mapping the values in a data set into a bit array and condensing a larger data set into a digest string using a hash function. The digest, by definition, uses a much smaller amount of memory than the original data would. The filters are stored in memory and are used to improve performance by reducing the need for disk access on key lookups. Disk access is typically much slower than memory access. So, in a way, a Bloom filter is a special kind of key cache.
+Each SSTable has a [Bloom filter](/docs/system-design-patterns/82-1-bloom-filters) that answers: "Could this key be in this SSTable?" If the Bloom filter says no, **skip the SSTable entirely**. This avoids expensive disk reads for SSTables that definitely don't contain the key.
 
-Cassandra maintains a Bloom filter for each SSTable. When a query is performed, the Bloom filter is checked first before accessing the disk. Because false negatives are not possible, if the filter indicates that the element does not exist in the set, it certainly does not; but if the filter thinks that the element is in the set, the disk is accessed to make sure.
+### Step 2: Index lookup
 
-:::info[Bloom Filter]
+Each SSTable has two index structures:
 
-The Bloom filter data structure tells whether an element may be in a set, or definitely is not. The only possible errors are false positives, i.e., a search for a nonexistent element might give an incorrect answer.
+1. **Partition Index file** (on disk) -- sorted partition keys mapped to SSTable offsets
+2. **Partition Index Summary** (in memory) -- a sampled index of the partition index for faster lookups
 
-:::
-
-### How are SSTables stored on the disk?
-
-Each SSTable consists of two files:
-
-1. **Data File**: Actual data is stored in a data file. It has partitions and rows associated with those partitions. The partitions are in sorted order.
-2. **Partition Index file**: Stored on disk, partition index file stores the sorted partition keys mapped to their SSTable offsets. It enables locating a partition exactly in an SSTable rather than scanning data.
+To find key=12:
+1. Check the **summary** to find the relevant range → offset 32 in the partition index
+2. Jump to offset 32 in the **partition index** → SSTable offset 3914
+3. Jump to SSTable offset 3914 → read the data
 
 ![Reading from an SSTable](/img/18-03.png)
-
 _Reading from an SSTable_
 
-### Partition index summary file
-
-Stored in memory, the Partition Index Summary file stores the summary of the Partition Index file. This is done for performance improvement.
-
 ![Reading from partition index summary file](/img/18-04.png)
-
-_Reading from partition index summary file_
-
-If we want to read data for `key=12`, here are the steps we need to follow (also shown in the figure below):
-
-1.  In the Partition Index Summary file, find the key range in which the `key=12` lies. This will give us offset (=32) into the Partition Index file.
-2.  Jump to offset 32 in the Partition Index file to search for the offset of `key=12`. This will give us offset (=3914) into the SSTable file.
-3.  Jump to SSTable at offset 3914 to read the data for `key=12`
+_Reading from partition index summary_
 
 ![Reading from partition index summary file](/img/18-05.png)
+_Multi-level index lookup_
 
-_Reading from partition index summary file_
+### Shortcut: Key cache hit
 
-### Reading SSTable through key cache
-
-As the Key Cache stores a map of recently read partition keys to their SSTable offsets, it is the fastest way to find the required row in the SSTable.
+If the partition key is in the **key cache**, we skip the index lookup entirely and jump straight to the SSTable offset.
 
 ![Reading SSTable through key cache](/img/18-06.png)
+_Key cache provides a direct shortcut to the SSTable_
 
-_Reading SSTable through key cache_
+## The complete read workflow
 
-If data is not present in MemTable, we have to look it up in SSTables or other data structures like partition index, etc. Here is the summary of Cassandra's read operation:
-
-1.  First, Cassandra checks if the row is present in the Row Cache. If present, the data is returned, and the request ends.
-2.  If the row is not present in the Row Cache, bloom filters are checked. If a bloom filter indicates that the data is present in an SSTable, Cassandra looks for the required partition in that SSTable.
-3.  The key cache is checked for the partition key presence. **A cache hit** provides an offset for the partition in SSTable. This offset is then used to retrieve the partition, and the request completes.
-4.  Cassandra continues to seek the partition in the partition summary and partition index. These structures also provide the partition offset in an SSTable which is then used to retrieve the partition and return. The caches are updated if present with the latest data read.
-
-:::info[Cache Hit]
-
-A cache hit means we have found the required data in the cache.
-
-:::
+1. **Row cache** → if hit, return immediately
+2. **Bloom filter** → skip SSTables that definitely don't have the key
+3. **Key cache** → if hit, jump directly to the SSTable offset
+4. **Partition index summary → partition index → SSTable** → full index lookup path
+5. **Merge results** from MemTable + all matching SSTables
+6. **Update caches** with the accessed data
+7. Return the latest version to the client
 
 ![Cassandra's read operation workflow](/img/18-07.png)
+_Cassandra's complete read workflow_
 
-_Cassandra's read operation workflow_
+:::tip[Interview angle]
+Cassandra's read path shows how multiple optimization layers stack: Bloom filters eliminate unnecessary disk reads, the key cache skips index lookups, and the row cache bypasses everything. When designing a read-heavy system, describe this layered approach: each layer catches a different class of reads, and only cache misses at every layer hit disk.
+:::

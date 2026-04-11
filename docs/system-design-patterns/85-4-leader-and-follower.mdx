@@ -3,26 +3,66 @@ title: '4 Leader and Follower'
 sidebar_position: 85
 ---
 
-Let's learn about the leader and follower patterns and its usage in distributed systems.
+In a peer-to-peer system, every node is equal -- and every node must coordinate with every other node. This makes consistency hard: with no central authority, who decides the order of operations? Who breaks ties? Who coordinates failover?
+
+The leader-follower pattern offers a simpler alternative: **elect one node to coordinate, and have everyone else follow its lead**.
 
 ## Background
 
-Distributed systems keep multiple copies of data for fault tolerance and higher availability. A system can use quorum to ensure data consistency between replicas, i.e., all reads and writes are not considered successful until a majority of nodes participate in the operation. However, using quorum can lead to another problem, that is, lower availability; at any time, the system needs to ensure that at least a majority of replicas are up and available, otherwise the operation will fail. Quorum is also not sufficient, as in certain failure scenarios, the client can still see inconsistent data.
+Systems like [Dynamo](/docs/dynamo/dynamo-introduction) and [Cassandra](/docs/cassandra/cassandra-introduction) prove that peer-to-peer, leaderless architectures work well for eventually consistent systems. But for systems that need **strong consistency** -- where every read must see the latest write -- a leader simplifies things enormously.
+
+With a leader:
+- All writes go through a single node, which defines the order of operations
+- Followers replicate the leader's log, guaranteeing they see the same sequence
+- Reads can go to the leader (for strong consistency) or followers (for read scaling)
+
+The trade-off is clear: the leader is a potential bottleneck and single point of failure. But for many systems, that trade-off is worth the simplicity.
 
 ## Definition
 
-Allow only a single server (called leader) to be responsible for data replication and to coordinate work.
+Designate one node as the **leader** (also called primary or master). The leader handles all write operations and coordinates replication. **Followers** (also called secondaries or replicas) replicate the leader's data and can optionally serve read requests.
 
-## Solution
+## How it works
 
-At any time, one server is elected as the leader. This leader becomes responsible for data replication and can act as the central point for all coordination. The followers only accept writes from the leader and serve as a backup. In case the leader fails, one of the followers can become the leader. In some cases, the follower can serve read requests for load balancing.
+1. **Leader election**: When the system starts or the current leader fails, nodes elect a new leader (often using a consensus protocol like Paxos or Raft, or a coordination service like [Chubby](/docs/chubby/chubby-introduction)/ZooKeeper)
+2. **Write path**: All writes go to the leader → leader writes to its [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) → leader replicates to followers
+3. **Read path**: Reads can go to the leader (consistent) or followers (faster, potentially stale)
+4. **Failover**: If the leader fails, a follower is promoted. The new leader's [generation number](/docs/system-design-patterns/93-12-split-brain) prevents the old leader from causing confusion.
 
 ![Leader entertains requests from the client and is responsible for replicating and coordinating with followers](/img/leader-follower-1.png)
-
 _Leader entertains requests from the client and is responsible for replicating and coordinating with followers_
+
+## Trade-offs
+
+| Advantage | Disadvantage |
+|-----------|-------------|
+| Simple consistency model -- leader defines write order | Leader is a bottleneck for writes |
+| Easy to reason about correctness | Single point of failure (requires failover mechanism) |
+| Followers can serve reads for load distribution | Followers may serve stale data if replication is async |
+| Well-established patterns for failover | Failover introduces risk of [split-brain](/docs/system-design-patterns/93-12-split-brain) |
+
+:::tip[Leader-follower vs. peer-to-peer]
+This is one of the most fundamental architecture decisions in distributed systems:
+- **Leader-follower** (BigTable, GFS, HDFS, Kafka, Chubby): Simple consistency, but the leader is a potential bottleneck
+- **Peer-to-peer** (Dynamo, Cassandra): No bottleneck, better write scalability, but consistency is much harder
+
+Neither is universally better. The choice depends on whether your system prioritizes consistency or availability.
+:::
 
 ## Examples
 
-- In **Kafka**, each partition has a designated leader which is responsible for all reads and writes for that partition. Each follower's responsibility is to replicate the leader's data to serve as a "backup" partition. This provides redundancy of messages in a partition, so that a follower can take over the leadership if the leader goes down.
-- Within the **Kafka** cluster, one broker is elected as the **Controller**. This Controller is responsible for admin operations, such as creating/deleting a topic, adding partitions, assigning leaders to partitions, monitoring broker failures, etc. Furthermore, the Controller periodically checks the health of other brokers in the system.
-- To ensure strong consistency, **Paxos** (hence **Chubby**) performs leader election at startup. This leader is responsible for data replication and coordination.
+### Kafka
+Each Kafka partition has a designated **leader broker** responsible for all reads and writes to that partition. Followers replicate the leader's log. If the leader fails, one of the in-sync replicas (ISR) takes over. Additionally, the Kafka **controller broker** is a cluster-wide leader responsible for administrative operations (creating topics, assigning partition leaders, detecting broker failures).
+
+### GFS
+The [GFS master](/docs/gfs/google-file-system-introduction) is the leader for all metadata operations. ChunkServers are followers that store data. The master doesn't handle data flow directly -- it only tells clients which ChunkServers to talk to. This keeps the leader from becoming a data bandwidth bottleneck.
+
+### HDFS
+The [NameNode](/docs/hdfs/hadoop-distributed-file-system-introduction) is the leader, DataNodes are followers. HDFS adds a **standby NameNode** for high availability -- a hot spare that can take over if the active NameNode fails.
+
+### Chubby
+Chubby elects a leader (master) using Paxos at startup. The master handles all reads and writes. If the master fails, Paxos elects a new one. Chubby's leadership mechanism is then used *by other systems* (GFS, BigTable) for their own leader election.
+
+:::tip[Interview angle]
+When designing a system in an interview, explicitly state whether you're using leader-follower or peer-to-peer, and explain why. If the interviewer asks "What happens when the leader fails?", walk through: detection (heartbeat timeout), election (Paxos/Raft/ZooKeeper), prevention of split-brain (generation numbers), and fencing of the old leader.
+:::

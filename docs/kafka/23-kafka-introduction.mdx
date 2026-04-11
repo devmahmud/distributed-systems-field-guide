@@ -3,39 +3,79 @@ title: 'Kafka Introduction'
 sidebar_position: 23
 ---
 
-This lesson presents a brief introduction and common use cases of Kafka.
+## Why Kafka matters
+
+In 2010, LinkedIn had a problem that every fast-growing tech company eventually faces: data was everywhere, and nothing could keep up.
+
+User activity events, application metrics, server logs, database changelogs -- all of this data needed to flow between dozens of internal systems. The existing solutions (traditional message queues, direct database-to-database transfers, custom ETL pipelines) were breaking under the load. They were too slow, too fragile, or couldn't handle the volume.
+
+LinkedIn needed something fundamentally different: a system that could ingest **millions of events per second**, store them **durably**, and let **multiple independent consumers** read the same data stream at their own pace. Traditional message queues (like RabbitMQ) deleted messages after delivery. Databases weren't designed for high-throughput streaming. Nothing fit.
+
+So LinkedIn built Kafka -- and in doing so, created an entirely new category of infrastructure: the **distributed commit log**.
+
+:::tip[Interview insight]
+Kafka appears in system design interviews constantly -- not always by name, but by pattern. Any time an interviewer asks you to design a system that needs to "decouple producers from consumers," "handle bursty traffic," or "enable real-time analytics alongside batch processing," they're describing Kafka's use case. Understanding Kafka gives you the vocabulary for all of these.
+:::
 
 ## What is Kafka?
 
-Apache Kafka is an open-source **publish-subscribe**\-based messaging system (_Kafka can work as a message queue too, more on this later_). It is **distributed**, **durable**, **fault-tolerant**, and **highly scalable** by design. Fundamentally, it is a system that takes streams of messages from applications known as producers, stores them reliably on a central cluster (containing a set of brokers), and allows those messages to be received by applications (known as consumers) that process the messages.
+Apache Kafka is a **distributed, durable, fault-tolerant streaming platform**. At its core, it's a system that:
+
+1. **Takes in** streams of messages from applications (**producers**)
+2. **Stores** them reliably on a cluster of machines (**brokers**)
+3. **Delivers** them to applications that process them (**consumers**)
 
 ![A high-level view of Kafka](/img/23-01.png)
-
 _A high-level view of Kafka_
 
-## Background
+What makes Kafka different from a traditional message queue:
 
-Kafka was created at LinkedIn around 2010 to track various events, such as page views, messages from the messaging system, and logs from various services. Later, it was made open-source and developed into a comprehensive system which is used for:
+| Traditional message queue | Kafka |
+|--------------------------|-------|
+| Messages deleted after consumption | Messages **persisted** on disk, retained for a configurable period |
+| One consumer gets each message | **Multiple consumer groups** can independently read the same data |
+| Optimized for message delivery | Optimized for **throughput** -- millions of messages per second |
+| Push-based delivery | **Pull-based** -- consumers read at their own pace |
+| No replay | Consumers can **replay** from any point in the stream |
 
-1.  Reliably storing a huge amount of data.
-2.  Enabling high throughput of message transfer between different entities.
-3.  Streaming real-time data.
+## The commit log: Kafka's big idea
 
-At a high level, we can call Kafka a distributed **Commit Log**. A Commit Log (_also known as a Write-Ahead log or a Transactions log_) is an **append-only** data structure that can persistently store a sequence of records. Records are always appended to the end of the log, and once added, records cannot be deleted or modified. Reading from a commit log always happens from left to right (_or old to new_).
+At a high level, Kafka is a distributed **commit log** (also known as a [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log)). This is an **append-only** data structure that stores a sequence of records:
+
+- Records are always appended to the **end** of the log
+- Once written, records are **immutable** -- they cannot be modified or deleted
+- Reading always happens **sequentially**, from old to new
 
 ![Kafka as a write-ahead log](/img/23-02.png)
-
 _Kafka as a write-ahead log_
 
-Kafka stores all of its messages on disk. Since all reads and writes happen in sequence, Kafka takes advantage of sequential disk reads (_more on this later_).
+This simplicity is Kafka's superpower. Because all writes are sequential appends and all reads are sequential scans, Kafka achieves remarkable throughput by exploiting **sequential disk I/O** -- which, on modern hardware, can be faster than random-access memory operations.
+
+:::tip[The performance insight]
+Kafka stores everything on disk, yet achieves throughput measured in millions of messages per second. How? Sequential disk I/O. A modern disk can write 600MB/s sequentially but only 100KB/s randomly. By constraining its data structure to append-only sequential access, Kafka turns disk from a bottleneck into an advantage. This is why Kafka can retain messages for days or weeks with negligible performance impact.
+:::
 
 ## Kafka use cases
 
-Kafka can be used for collecting big data and real-time analysis. Here are some of its top use cases:
+| Use case | How Kafka fits | Example |
+|----------|---------------|---------|
+| **Metrics & monitoring** | Distributed services push operational metrics to Kafka topics; monitoring systems consume and aggregate | Datadog-style dashboards pulling from Kafka streams |
+| **Log aggregation** | Collect logs from hundreds of services into a unified stream | Replacing scattered log files with a central, queryable log pipeline |
+| **Stream processing** | Raw data flows through multiple transformation stages via topic-to-topic processing | Enriching clickstream data before loading into a data warehouse |
+| **Event sourcing** | Use Kafka as the system of record -- every state change is an immutable event | Order lifecycle events: created → paid → shipped → delivered |
+| **Website activity tracking** | Kafka's original use case at LinkedIn -- capture every page view, search, and click | Real-time analytics, A/B test measurement, recommendation engines |
+| **Change data capture** | Database changes published to Kafka for downstream systems | Keeping a search index in sync with a primary database |
 
-1.  **Metrics**: Kafka can be used to collect and aggregate monitoring data. Distributed services can push different operational metrics to Kafka servers. These metrics can then be pulled from Kafka to produce aggregated statistics.
-2.  **Log Aggregation**: Kafka can be used to collect logs from multiple sources and make them available in a standard format to multiple consumers.
-3.  **Stream processing**: Kafka is quite useful for use cases where the collected data undergoes processing at multiple stages. For example, the raw data consumed from a topic is transformed, enriched, or aggregated and pushed to a new topic for further consumption. This way of data processing is known as stream processing.
-4.  **Commit Log**: Kafka can be used as an external commit log for any distributed system. Distributed services can log their transactions to Kafka to keep track of what is happening. This transaction data can be used for replication between nodes and also becomes very useful for disaster recovery, for example, to help failed nodes to recover their states.
-5.  **Website activity tracking**: One of Kafka's original use cases was to build a user activity tracking pipeline. User activities like page clicks, searches, etc., are published to Kafka into separate topics. These topics are available for subscription for a range of use cases, including real-time processing, real-time monitoring, or loading into [Hadoop](https://hadoop.apache.org/) or data warehousing systems for offline processing and reporting.
-6.  **Product suggestions**: Imagine an online shopping site like amazon.com, which offers a feature of 'similar products' to suggest lookalike products that a customer could be interested in buying. To make this work, we can track every consumer action, like search queries, product clicks, time spent on any product, etc., and record these activities in Kafka. Then, a consumer application can read these messages to find correlated products that can be shown to the customer in real-time. Alternatively, since all data is persistent in Kafka, a batch job can run overnight on the 'similar product' information gathered by the system, generating an email for the customer with product suggestions.
+:::info[Kafka vs. traditional messaging]
+Kafka isn't just a "faster RabbitMQ." It's a fundamentally different abstraction. A message queue is about *delivering messages*. Kafka is about *storing a log of events* that multiple systems can independently consume. This makes it the backbone for event-driven architectures.
+:::
+
+## What's next
+
+In the following chapters, we'll explore:
+- Kafka's [high-level architecture](/docs/kafka/high-level-architecture) -- brokers, topics, partitions, and replication
+- A [deep dive](/docs/kafka/kafka-deep-dive) into how messages are stored and indexed
+- [Consumer groups](/docs/kafka/consumer-groups) -- how multiple consumers coordinate
+- The [workflow](/docs/kafka/kafka-workflow) of producing and consuming messages
+- [ZooKeeper's role](/docs/kafka/role-of-zookeeper) in Kafka's coordination
+- [Delivery semantics](/docs/kafka/kafka-delivery-semantics) -- at-most-once, at-least-once, and exactly-once

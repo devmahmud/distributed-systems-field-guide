@@ -3,30 +3,49 @@ title: 'Single Master and Large Chunk Size'
 sidebar_position: 47
 ---
 
-This lesson will explain why GFS has a single master and a large chunk size.
+Two of GFS's most consequential design decisions -- a single master and a 64MB chunk size -- were controversial even at the time. Both trade flexibility for simplicity, and understanding **why** those tradeoffs work reveals a lot about practical distributed systems design.
 
 ## Single master
 
-Having a single master vastly simplifies GFS design and enables the master to make sophisticated chunk placement and replication decisions using global knowledge. However, GFS minimizes the master's involvement in reads and writes so that it does not become a bottleneck. Clients never read or write file data through the master. Instead, a client asks the master which ChunkServers it should contact. The client caches this information for a limited time and interacts with the ChunkServers directly for many subsequent operations.
+A single master simplifies everything: it has a global view of the cluster and can make optimal chunk placement and replication decisions without distributed consensus. The risk is obvious -- it could become a bottleneck.
+
+GFS mitigates this by keeping the master **off the data path**. Clients never read or write file data through the master. The interaction looks like this:
+
+1. Client asks the master: "Which ChunkServers hold chunk X?"
+2. Master replies with ChunkServer locations
+3. Client caches this metadata (with a timeout) and talks directly to ChunkServers for all subsequent data operations
+
+The master handles only metadata -- the lightweight control plane. All heavy data transfer happens on the separate data plane between clients and ChunkServers.
 
 ![GFS's high-level architecture](/img/47-1.png)
 
 _GFS's high-level architecture_
 
+:::tip[Interview angle]
+If an interviewer asks "Why not use multiple masters?", the answer is: GFS chose simplicity. A single master avoids the need for distributed consensus (like [Paxos](https://en.wikipedia.org/wiki/Paxos_\(computer_science\)) or Raft) on metadata operations. The tradeoff is a potential bottleneck, which Google eventually hit at scale -- leading to [Colossus](https://cloud.google.com/blog/products/storage-data-transfer/a-peek-behind-colossus-googles-file-system). In an interview, acknowledge the tradeoff and explain how you'd mitigate it (caching, batching, keeping the master off the data path).
+:::
+
 ## Chunk size
 
-Chunk size is one of the key design parameters. GFS has chosen 64 MB, which is much larger than typical filesystem block sizes (which are often around 4KB). Here are the advantages of using a large chunk size:
+64MB per chunk is roughly **16,000x** larger than a typical filesystem block (4KB). This choice has cascading benefits:
 
-1.  Since GFS was designed to handle huge files, small chunk sizes would not make much sense, as each file would have a map of a huge number of chunks.
-2.  As the master holds the metadata and manages file distribution, it is involved whenever chunks are read, modified, or deleted. This also means that a small chunk size would significantly increase the amount of data a master would need to manage and increase the amount of data that would need to be communicated to a client, resulting in extra network traffic.
-3.  A large chunk size reduces the size of the metadata stored on the master, which enables the master to keep all the metadata in memory, thus significantly decreasing the latency for control operations.
-4.  By using a large chunk size, GFS reduces the need for frequent communication with the master to get chunk location information. It becomes feasible for a client to cache all information related to chunk locations of a large file. Client metadata caches have timeouts to reduce the risk of caching stale data.
-5.  A large chunk size also makes it possible to keep a TCP connection open to a ChunkServer for an extended time, amortizing the time of setting up a TCP connection.
-6.  A large chunk size simplifies ChunkServer management, i.e., to check which ChunkServers are near capacity or which are overloaded.
-7.  Large chunk size provides highly efficient sequential reads and appends of large amounts of data.
+| Benefit | Explanation |
+|---------|-------------|
+| **Less metadata** | Fewer chunks per file means the master stores less data, keeping everything in memory |
+| **Fewer master interactions** | Clients cache chunk locations; with large chunks, a single lookup covers more data |
+| **Long-lived TCP connections** | A client reading a large chunk can reuse the same connection, amortizing TCP setup cost |
+| **Simpler ChunkServer management** | Fewer chunks to track means easier capacity monitoring and load balancing |
+| **Efficient sequential I/O** | Large chunks align perfectly with the large, sequential reads and appends that dominate GFS workloads |
 
 ### Lazy space allocation
 
-Each chunk replica is stored as a plain Linux file on a ChunkServer. GFS does not allocate the whole 64MB of disk space when creating a chunk. Instead, as the client appends data, the ChunkServer lazily extends the chunk. This lazy space allocation avoids wasting space due to internal fragmentation. Internal fragmentation refers to having unused portions of the 64 MB chunk. For example, if we allocate a 64 MB chunk and only fill up 20MB, the remaining space is unused.
+GFS does not allocate the full 64MB on disk when creating a chunk. Instead, the ChunkServer lazily extends the chunk as the client appends data. This avoids **internal fragmentation** -- if a chunk only holds 20MB of data, only 20MB of disk is consumed.
 
-One disadvantage of having a large chunk size is the handling of small files. Since a small file will have one or a few chunks, the ChunkServers storing those chunks can become hotspots if a lot of clients access the same file. To handle this scenario, GFS stores such files with a higher replication factor and also adds a random delay in the start times of the applications accessing these files.
+:::warning
+Large chunk size creates a **hotspot problem** for small files. A file smaller than 64MB occupies a single chunk, and if many clients read that file, the ChunkServers hosting that one chunk become overloaded. GFS handles this with two workarounds:
+
+- Store small, popular files with a **higher replication factor**
+- Add a **random delay** to application start times to stagger access
+
+This hotspot problem is worth mentioning in interviews -- it shows you understand that design decisions have downsides.
+:::

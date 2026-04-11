@@ -3,65 +3,78 @@ title: 'How Chubby Works'
 sidebar_position: 36
 ---
 
-Let’s learn how Chubby works.
+What happens when a Chubby cell boots up, a client connects for the first time, or an application needs to elect a leader? This section walks through the operational mechanics.
 
 ## Service initialization
 
-Upon initialization, Chubby performs the following steps:
+When a Chubby cell starts:
 
-- A master is chosen among Chubby replicas using Paxos.
-- Current master information is persisted in storage, and all replicas become aware of the master.
+1. Replicas run [Paxos](/docs/system-design-patterns/84-3-quorum) to elect a **master**.
+2. The master's identity is persisted in storage and propagated to all replicas.
+
+From this point, the master handles every client request. Replicas participate in consensus but do not serve clients directly.
 
 ## Client initialization
 
-Upon initialization, a Chubby client performs the following steps:
+When a Chubby client starts:
 
-- Client contacts the DNS to know the listed Chubby replicas.
-- Client calls any Chubby server directly via Remote Procedure Call (RPC).
-- If that replica is not the master, it will return the address of the current master.
-- Once the master is located, the client maintains a session with it and sends all requests to it until it indicates that it is not the master anymore or stops responding.
+1. The client queries **DNS** for the list of Chubby replicas in the cell.
+2. The client sends an RPC to **any** replica.
+3. If that replica is not the master, it returns the **master's address**.
+4. The client establishes a **session** with the master and sends all subsequent requests to it -- until the master indicates it is no longer the leader or stops responding.
 
 ![Chubby high-level architecture](/img/36-01.png)
 
 _Chubby high-level architecture_
 
-## Leader election example using Chubby
+:::tip[Interview angle]
+This client discovery pattern -- contact any node, get redirected to the leader -- appears in many distributed systems (etcd, ZooKeeper, Kafka controller). It avoids a single point of failure for discovery while keeping writes centralized for consistency.
+:::
 
-Let's take an example of an application that uses Chubby to elect a single master from a bunch of instances of the same application.
+## Leader election example
 
-Once the master election starts, all candidates attempt to acquire a Chubby lock on a file associated with the election. Whoever acquires the lock first becomes the master. The master writes its identity on the file, so that other processes know who the is current master.
+Consider an application with multiple instances that need exactly one leader. Here is how they use Chubby:
+
+1. All candidates attempt to **acquire a Chubby lock** on a designated election file.
+2. The first to acquire the lock **becomes the leader**.
+3. The leader **writes its identity** into the file so other instances can discover who won.
+4. If the leader crashes and its [session lease](/docs/system-design-patterns/89-8-lease) expires, it loses the lock. Another candidate acquires it and becomes the new leader.
 
 ![Image](/img/36-02.png)
 
-### Sample pseudocode for leader election
+### Pseudocode for leader election
 
-The pseudocode below shows how easy it is to add leader election logic to existing applications with just a few additional code lines.
+This shows how little code is needed to add Chubby-based leader election to an existing application:
 
 ```text
 /* Create these files in Chubby manually once.
 Usually there are at least 3-5 required for minimum quorum requirement. */
-lock_file_paths = {
-		"ls/cell1/foo",
-		"ls/cell2/foo",
-		"ls/cell3/foo",
-	}
+lock_file_paths = \{
+        "ls/cell1/foo",
+        "ls/cell2/foo",
+        "ls/cell3/foo",
+    \}
 
-Main() {
-	// Initialize Chubby client library.
-	chubbyLeader = newChubbyLeader(lock_file_paths)
+Main() \{
+    // Initialize Chubby client library.
+    chubbyLeader = newChubbyLeader(lock_file_paths)
 
-	// Establish client's connection with Chubby service.
-	chubbyLeader.Start()
+    // Establish client's connection with Chubby service.
+    chubbyLeader.Start()
 
-	// Waiting to become the leader.
-	chubbyLeader.Wait()
+    // Waiting to become the leader.
+    chubbyLeader.Wait()
 
-	// Becomes Leader
-	Log("Is Leader: " + chubbyLeader.isLeader ())
+    // Becomes Leader
+    Log("Is Leader: " + chubbyLeader.isLeader ())
 
-	While(chubbyLeader.renewLeader ()) {
-		// Do work
-	}
-	// Not leader anymore.
-}
+    While(chubbyLeader.renewLeader ()) \{
+        // Do work
+    \}
+    // Not leader anymore.
+\}
 ```
+
+:::warning
+Leader election with locks requires careful handling of the "zombie leader" problem. If an old leader's session expires but it hasn't realized it yet, it may still issue commands. Chubby addresses this with **sequencers** and **lock-delay** (covered in [Locks, Sequencers, and Lock-delays](/docs/chubby/locks-sequencers-and-lock-delays)) -- the same concept as [Fencing](/docs/system-design-patterns/94-13-fencing) tokens.
+:::

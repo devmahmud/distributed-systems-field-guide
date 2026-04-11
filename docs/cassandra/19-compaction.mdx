@@ -3,29 +3,41 @@ title: 'Compaction'
 sidebar_position: 19
 ---
 
-Let's explore how Cassandra handles compaction.
+SSTables are immutable -- great for write performance, but it means updates and deletes create *new* entries rather than modifying existing ones. Over time, you accumulate many SSTables with redundant and obsolete data. Reads slow down because they must check all of them.
 
-## How does compaction work in Cassandra?
+**Compaction** is the process of merging multiple SSTables into fewer, cleaner ones.
 
-As we have already discussed, SSTables are immutable, which helps Cassandra achieve such high write speeds. Flushing of MemTable to SStable is a continuous process. This means we can have a large number of SStables lying on the disk. While reading, it is tedious to scan all these SStables. So, to improve the read performance, we need compaction. Compaction in Cassandra refers to the operation of merging multiple related SSTables into a single new one. During compaction, the data in SSTables is merged: the keys are merged, columns are combined, obsolete values are discarded, and a new index is created.
+## What compaction does
 
-On compaction, the merged data is sorted, a new index is created over the sorted data, and this freshly merged, sorted, and indexed data is written to a single new SSTable.
+During compaction:
+- Multiple SSTables are **merged** into a single new SSTable
+- Keys are **deduplicated** -- only the latest version is kept
+- [Tombstones](/docs/cassandra/tombstones) (delete markers) that have expired are **removed**
+- A new index is created over the merged data
+- The old SSTables are deleted
 
 ![Compacting two SSTables into one](/img/19-01.png)
+_Compacting two SSTables into one_
 
-Compacting two SSTables into one
-
-- Compaction will reduce the number of SSTables to consult and therefore improve read performance.
-- Compaction will also reclaim space taken by obsolete data in SSTable.
+**Benefits:**
+- Fewer SSTables to scan during reads → **faster reads**
+- Obsolete data removed → **disk space reclaimed**
+- Fresher Bloom filters → **more accurate filtering**
 
 ## Compaction strategies
 
-**SizeTiered Compaction Strategy:** This compaction strategy is suitable for insert-heavy and general workloads. This is the default compaction strategy and is triggered when multiple SSTables of a similar size are present.
+| Strategy | Best for | How it works |
+|----------|---------|-------------|
+| **Size-Tiered (STCS)** | Write-heavy, general workloads | Triggers when multiple SSTables of similar size exist. Groups and merges them. Default strategy. |
+| **Leveled (LCS)** | Read-heavy workloads | Organizes SSTables into levels, each 10x larger than the previous. Guarantees at most one SSTable per partition per level → predictable read performance. |
+| **Time-Window (TWCS)** | Time-series data | Groups SSTables by time window. Compacts within windows. Ideal for data that's immutable after a time period and can be bulk-deleted by dropping entire windows. |
 
-**Leveled Compaction Strategy:** This strategy is used to optimize read performance. This strategy groups SSTables into levels, each of which has a fixed size limit which is ten times larger than the previous level.
+## Why writes are sequential
 
-**Time Window Compaction Strategy:** The Time Window Compaction Strategy is designed to work on time series data. It compacts SSTables within a configured time window. This strategy is ideal for time series data which is immutable after a fixed time interval.
+Every operation in Cassandra's write path -- commit log append, MemTable insert, SSTable flush -- is **sequential I/O**. No random seeks. No reads. This is the primary reason writes are so fast.
 
-## Sequential writes
+Compaction is the deferred cost: it reorganizes data in the background using sequential I/O. You pay for the reorganization eventually, but you never pay for it during the initial write. This amortization is why Cassandra can sustain hundreds of thousands of writes per second.
 
-Sequential writes are the primary reason that writes perform so well in Cassandra. No reads or seeks of any kind are required for writing a value to Cassandra because all writes are 'append' operations. This makes the speed of the disk one key limitation on performance. Compaction is intended to amortize the reorganization of data, but it uses sequential I/O to do so, which makes it efficient. If Cassandra naively inserted values where they ultimately belonged, writing clients would pay for seeks upfront.
+:::tip[Interview angle]
+When asked "How does Cassandra achieve such high write throughput?", the answer is: all writes are sequential appends (commit log + SSTable flush), and compaction amortizes the reorganization cost in the background. The trade-off: reads are more complex (must merge across MemTable + multiple SSTables) and compaction consumes background I/O.
+:::

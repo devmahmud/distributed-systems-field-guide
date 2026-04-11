@@ -3,42 +3,59 @@ title: 'GFS and Chubby'
 sidebar_position: 73
 ---
 
-Let's explore how BigTable interacts with GFS and Chubby.
+BigTable does not implement its own storage layer or its own distributed coordination. Instead, it delegates these problems to two specialized systems: **GFS** for storage and **Chubby** for coordination. This layered design is a powerful architectural pattern -- each system solves one problem well.
 
 ## GFS
 
-GFS is a scalable distributed file system developed by Google for its large data-intensive applications such as BigTable.
+[GFS](/docs/gfs/google-file-system-introduction) is Google's distributed file system, purpose-built for large data-intensive workloads.
 
-- GFS files are broken into fixed-size blocks, called Chunks.
-- Chunks are stored on data servers called ChunkServers.
-- GFS master manages the metadata.
-- SSTables are divided into fixed-size, blocks and these blocks are stored on ChunkServers.
-- Each chunk in GFS is replicated across multiple ChunkServers for reliability.
-- Clients interact with the GFS master for metadata, but all data transfers happen directly between the client and ChunkServers.
+| Property | Detail |
+|----------|--------|
+| **File structure** | Files broken into fixed-size **Chunks** |
+| **Storage** | Chunks stored on **ChunkServers** |
+| **Metadata** | Managed by the GFS master |
+| **Replication** | Each chunk replicated across multiple ChunkServers on different racks |
+| **Data path** | Clients read/write directly to ChunkServers (metadata only from master) |
+
+In BigTable's context: SSTables are divided into blocks, and those blocks are stored as GFS chunks on ChunkServers. This means BigTable gets **durable, replicated storage** without managing replication itself.
 
 ![High-level architecture of GFS](/img/73-1.png)
 
 _High-level architecture of GFS_
 
-For a detailed discussion, please see [GFS](/docs/gfs/google-file-system-introduction).
+For a detailed discussion, see [GFS](/docs/gfs/google-file-system-introduction).
 
 ## Chubby
 
-Chubby is a highly available and persistent distributed locking service that allows a multi-thousand node Bigtable cluster to stay coordinated.
+[Chubby](/docs/chubby/chubby-introduction) is a highly available distributed lock service that keeps a multi-thousand-node BigTable cluster coordinated.
 
-- Chubby usually runs with five active replicas, one of which is elected as the master to serve requests. To remain alive, a majority of Chubby replicas must be running.
-- BigTable depends on Chubby so much that if Chubby is unavailable for an extended period of time, BigTable will also become unavailable.
-- Chubby uses the Paxos algorithm to keep its replicas consistent in the face of failure.
-- Chubby provides a namespace consisting of files and directories. Each file or directory can be used as a lock.
-- Read and write access to a Chubby file is atomic.
-- Each Chubby client maintains a session with a Chubby service. A client's session expires if it is unable to renew its session lease within the lease expiration time. When a client's session expires, it loses any locks and open handles. Chubby clients can also register callbacks on Chubby files and directories for notification of changes or session expiration.
-- In BigTable, Chubby is used to:
-  - Ensure there is only one active master. The master maintains a session lease with Chubby and periodically renews it to retain the status of the master.
-  - Store the bootstrap location of BigTable data (discussed later)
-  - Discover new Tablet servers as well as the failure of existing ones
-  - Store BigTable schema information (the column family information for each table)
-  - Store Access Control Lists (ACLs)
+| Property | Detail |
+|----------|--------|
+| **Replicas** | Typically five active replicas; one elected master |
+| **Consensus** | Paxos algorithm for replica consistency |
+| **Interface** | Namespace of files and directories, each usable as a lock |
+| **Atomicity** | Read/write to a Chubby file is atomic |
+| **Sessions** | Clients maintain sessions with lease-based expiration |
+| **Callbacks** | Clients register for change or session-expiry notifications |
+
+:::warning
+BigTable's dependency on Chubby is total. If Chubby is unavailable for an extended period, **BigTable becomes unavailable too**. This is a deliberate trade-off: BigTable gets strong coordination guarantees but inherits Chubby's availability characteristics.
+:::
+
+### What BigTable uses Chubby for
+
+| Use case | Mechanism |
+|----------|-----------|
+| **Master election** | Master acquires and periodically renews a session [lease](/docs/system-design-patterns/89-8-lease) in Chubby |
+| **Bootstrap location** | The root of BigTable's metadata hierarchy is stored in a Chubby file |
+| **Tablet server discovery** | New Tablet servers register in Chubby's "servers" directory |
+| **Schema storage** | Column family information for each table lives in Chubby |
+| **Access control** | ACLs stored as Chubby files |
 
 ![High-level architecture of Chubby](/img/73-2.png)
 
 _High-level architecture of Chubby_
+
+:::tip[Interview angle]
+BigTable's reliance on Chubby illustrates the **separation of concerns** principle in distributed systems. Rather than embedding consensus into BigTable, Google built one lock service (Chubby) and reused it across BigTable, GFS, and MapReduce. When asked about coordination in a system design interview, propose a similar pattern: use a dedicated coordination service (ZooKeeper, etcd, Chubby) rather than baking consensus into every component.
+:::

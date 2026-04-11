@@ -3,48 +3,61 @@ title: 'Replication'
 sidebar_position: 5
 ---
 
-Let’s learn how Dynamo replicates its data and handles temporary failures through replication.
+Dynamo stores your data on one node. That node dies. Is the data gone? Obviously not -- Dynamo replicates everything. But *how* it replicates, and what it does when replicas are down, is where the interesting design decisions live.
 
-## What is optimistic replication?
+## Optimistic replication
 
-To ensure high availability and durability, Dynamo replicates each data item on multiple nodes in the system where the value is equivalent to the replication factor and is configurable per instance of Dynamo. Each key is assigned to a **coordinator node** (_the node that falls first in the hash range_), which first stores the data locally and then replicates it to clockwise successor nodes on the ring. This results in each node owning the region on the ring between it and its predecessor. This replication is done asynchronously (_in the background_), and Dynamo provides an **eventually consistent** model. This replication technique is called **optimistic replication**, which means that replicas are not guaranteed to be identical at all times.
+Dynamo replicates each data item on **N nodes** (where N is the configurable replication factor). Here's the process:
+
+1. A key is hashed to determine its **coordinator node** (the first node clockwise on the ring)
+2. The coordinator stores the data locally
+3. The coordinator replicates the data to the **next N-1 clockwise nodes** on the ring
+
+This replication happens **asynchronously** -- the coordinator doesn't wait for all replicas to confirm before acknowledging the write. This is called **optimistic replication**: replicas are not guaranteed to be identical at all times, but they'll converge eventually.
 
 ![Replication in consistent hashing](/img/05-01.png)
-
 _Replication in consistent hashing_
 
-Each node in Dynamo serves as a replica for a different range of data. As Dynamo stores copies of data spread across different nodes, if one node is down, other replicas can respond to queries for that range of data. If a client cannot contact the coordinator node, it sends the request to a node holding a replica.
-
-:::info[durability]
-
-Any system is considered durable if it does not lose the data that was successfully committed to it. In other words, durability guarantees against any data loss due to corruption or a permanent component failure like a storage device or a server.
-
+:::info[Replication factor]
+The replication factor (N) is the number of nodes that store copies of each data item. With N=3, every piece of data exists on 3 different nodes. If one node fails, two others still have the data.
 :::
 
-:::info[replication factor]
+## Preference list
 
-The replication factor is the number of nodes that will receive the copy of the same data. For example, a replication factor of two means there are two copies of each data item, where each copy is stored on a different node.
+For each key, Dynamo maintains a **preference list** -- the ordered list of nodes that should store replicas of that key. The preference list is determined by the consistent hashing ring, but with an important detail: **it skips virtual nodes that map to the same physical node**. This ensures replicas actually land on different physical machines.
 
-:::
+Every node in Dynamo can independently compute the preference list for any key (since every node has a copy of the ring topology via [gossip](/docs/system-design-patterns/91-10-gossip-protocol)). This means any node can coordinate any request -- no central routing needed.
 
-## Preference List
+## Sloppy quorum: handling temporary failures
 
-The list of nodes responsible for storing a particular key is called the preference list. Dynamo is designed so that every node in the system can determine which nodes should be in this list for any specific key (discussed later). This list contains more than nodes to account for failure and skip virtual nodes on the ring so that the list only contains distinct physical nodes.
+Here's where Dynamo diverges from traditional quorum systems. In a strict quorum, writes *must* go to the key's designated replica nodes. If one is down, the write fails (or blocks).
 
-## Sloppy quorum and handling of temporary failures
+Dynamo uses a **sloppy quorum** instead: reads and writes go to the first **N healthy nodes** from the preference list. These might not be the key's designated replicas -- if a designated replica is down, a non-designated node steps in.
 
-Following traditional
+**Example:** With N=3, a key's preference list is [Server 1, Server 2, Server 3]. If Server 1 is down:
 
-quorum approaches, any distributed system becomes unavailable during server failures or network partitions and would have reduced availability even under simple failure conditions. To increase the availability, Dynamo does not enforce strict quorum requirements, and instead uses something called **sloppy quorum**. With this approach, all read/write operations are performed on the first healthy nodes from the preference list, which may not always be the first nodes encountered while moving clockwise on the consistent hashing ring.
-
-Consider the example of Dynamo configuration given in the figure below with . In this example, if `Server 1` is temporarily down or unreachable during a write operation, its data will now be stored on `Server 4`. Thus, Dynamo transfers the replica stored on the failing node (i.e., `Server 1`) to the next node of the consistent hash ring that does not have the replica (i.e., `Server 4`). This is done to avoid unavailability caused by a short-term machine or network failure and to maintain desired availability and durability guarantees. The replica sent to `Server 4` will have a hint in its metadata that suggests which node was the intended recipient of the replica (in this case, `Server 1`). Nodes that receive hinted replicas will keep them in a separate local database that is scanned periodically. Upon detecting that `Server 1` has recovered, `Server 4` will attempt to deliver the replica to `Server 1`. Once the transfer succeeds, `Server 4` may delete the object from its local store without decreasing the total number of replicas in the system.
+1. The write goes to Server 2, Server 3, and **Server 4** (the next healthy node)
+2. Server 4 stores the data with a **hint** noting that this data actually belongs on Server 1
+3. When Server 1 recovers, Server 4 forwards the data to it via [hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff)
 
 ![Sloppy quorum](/img/05-02.png)
+_Sloppy quorum: when Server 1 is down, Server 4 temporarily takes its place_
 
-_Sloppy quorum_
+## Hinted handoff: "always writeable"
 
-## Hinted handoff
+The mechanism where a healthy node temporarily accepts writes for a downed node is called **hinted handoff**. It's how Dynamo stays "always writeable":
 
-The interesting trick described above to increase availability is known as hinted handoff, i.e., **when a node is unreachable, another node can accept writes on its behalf**. The write is then kept in a local buffer and sent out once the destination node is reachable again. This makes Dynamo "**always writeable**." Thus, even in the extreme case where only a single node is alive, write requests will still get accepted and eventually processed.
+- Node receives data meant for a downed node → stores it locally with a hint
+- Periodically scans its hint database
+- When the target node recovers (detected via gossip), forwards the data
+- After successful delivery, deletes the hint
 
-The main problem is that since a sloppy quorum is not a strict majority, the data can and will diverge, i.e., it is possible for two concurrent writes to the same key to be accepted by non-overlapping sets of nodes. This means that multiple conflicting values against the same key can exist in the system, and we can get stale or conflicting data while reading. Dynamo allows this and resolves these conflicts using Vector Clocks.
+In the extreme case, **even if only a single Dynamo node is alive**, it will still accept writes and store hints for all the downed nodes. When they recover, data flows to them.
+
+:::warning[The cost of sloppy quorum]
+Because sloppy quorum allows writes to go to non-designated nodes, two concurrent writes to the same key can be accepted by **non-overlapping** sets of nodes. This means the R + W > N consistency guarantee doesn't strictly hold. Multiple conflicting versions of the same data can coexist. Dynamo handles this using [vector clocks](/docs/dynamo/vector-clocks-and-conflicting-data).
+:::
+
+:::tip[Interview angle]
+The key question: "What happens when a replica is down during a write?" In most systems, this means reduced durability or a failed write. Dynamo's answer -- sloppy quorum + hinted handoff -- lets it always accept writes. The trade-off is clear: potential inconsistency (conflicting versions) in exchange for guaranteed availability. Always mention both the benefit and the cost.
+:::

@@ -3,52 +3,89 @@ title: 'SSTable'
 sidebar_position: 72
 ---
 
-Let's learn how Tablets are stored in SSTables.
+Every Tablet in BigTable ultimately lives on disk as a set of **SSTables** (Sorted String Tables). Understanding the SSTable format is essential because it determines how BigTable achieves fast reads from disk -- often with a single disk seek.
 
-## How are Tablets stored in GFS?
+## How Tablets are stored in GFS
 
-BigTable uses Google File System (GFS), a persistent distributed file storage system to store data as files. The file format used by BigTable to store its files is called SSTable:
+BigTable persists data in [GFS](/docs/gfs/google-file-system-introduction) using the SSTable file format:
 
-- SSTables are persisted, ordered maps of keys to values, where both keys and values are arbitrary byte strings.
-- Each Tablet is stored in GFS as a sequence of files called SSTables.
-- An SSTable consists of a sequence of data blocks (typically 64KB in size).
+- An SSTable is a **persistent, ordered, immutable** map from keys to values (both arbitrary byte strings).
+- Each Tablet is stored as a sequence of SSTables in GFS.
+- An SSTable consists of a sequence of **data blocks** (typically 64 KB each).
 
 ![SSTable contains multiple blocks](/img/72-1.png)
 
 _SSTable contains multiple blocks_
 
-- A block index is used to locate blocks; the index is loaded into memory when the SSTable is opened.
+### Reading from an SSTable
+
+A **block index** at the end of the SSTable maps keys to block offsets. When the SSTable is opened, this index loads into memory.
 
 ![Reading data from SSTable](/img/72-2.png)
 
 _Reading data from SSTable_
 
-- A lookup can be performed with a single disk seek. We first find the appropriate block by performing a binary search in the in-memory index, and then reading the appropriate block from the disk.
-- To read data from an SSTable, it can either be copied from disk to memory as a whole or just the index. The former approach avoids subsequent disk seeks for lookups, while the latter requires a single disk seek for each lookup.
-- SSTables provide two operations:
-  - Get the value associated with a given key
-  - Iterate over a set of values in a given key range
-- Each SSTable is immutable (read-only) once written to GFS. If new data is added, a new SSTable is created. Once an old SSTable is no longer needed, it is set out for garbage collection. SSTable immutability is at the core of BigTable’s data checkpointing and recovery routines. SSTable's immutability provides following advantages:
-  - No synchronization is needed during read operations.
-  - This also makes it easier to split Tablets.
-  - Garbage collector handles the permanent removal of deleted or stale data.
+| Step | Operation |
+|------|-----------|
+| 1 | Binary search the **in-memory index** to find the target block |
+| 2 | **Single disk seek** to read that block |
 
-### Table vs. Tablet vs. SSTable
+Two loading strategies exist:
 
-Here is how we can define the relationship between Table, Tablet and SStable:
+| Strategy | Trade-off |
+|----------|-----------|
+| Load entire SSTable into memory | No disk seeks for lookups, but higher memory usage |
+| Load only the index | One disk seek per lookup, lower memory footprint |
 
-- Multiple Tablets make up a table.
-- SSTables can be shared by multiple Tablets.
-- Tablets do not overlap, SSTables can overlap.
+SSTables expose two operations:
+- **Get**: retrieve the value for a given key
+- **Iterate**: scan values over a key range
+
+### Immutability
+
+Once written to GFS, an SSTable is **read-only**. New data produces a new SSTable; old SSTables are garbage-collected when no longer needed. This immutability provides:
+
+- **No synchronization** needed for concurrent reads
+- **Simpler Tablet splitting** -- SSTables can be shared across Tablets
+- **Clean garbage collection** -- the GC handles permanent removal of deleted or stale data
+
+:::tip[Interview angle]
+SSTable immutability is the foundation of the **Log-Structured Merge Tree (LSM)** pattern used by BigTable, HBase, Cassandra, RocksDB, and LevelDB. In an interview, explain the key insight: writes are always sequential (fast), while reads may need to merge across multiple SSTables (mitigated by [Bloom Filters](/docs/system-design-patterns/82-1-bloom-filters) and compaction).
+:::
+
+## Table vs. Tablet vs. SSTable
+
+| Concept | Description |
+|---------|-------------|
+| **Table** | The logical container; composed of multiple Tablets |
+| **Tablet** | A contiguous row range; the unit of distribution |
+| **SSTable** | An immutable on-disk file; the unit of storage |
+
+Key relationships:
+- Multiple Tablets make up a Table.
+- **SSTables can be shared** by multiple Tablets.
+- Tablets do not overlap; SSTables can overlap.
 
 ![Tablet vs SSTable](/img/72-3.png)
 
 _Tablet vs SSTable_
 
-- To improve write performance, BigTable uses an in-memory, mutable sorted buffer called **MemTable** to store recent updates. As more writes are performed, MemTable size increases, and when it reaches a threshold, the MemTable is frozen, a new MemTable is created, and the frozen MemTable is converted to an SSTable and written to GFS.
-- Each data update is also written to a commit-log which is also stored in GFS. This log contains redo records used for recovery if a Tablet server fails before committing a MemTable to SSTable.
-- While reading, the data can be in MemTables or SSTables. Since both these tables are sorted, it is easy to find the most recent data.
+## MemTable and the write path
+
+To avoid writing a new SSTable for every mutation, BigTable buffers recent writes in a **MemTable** -- an in-memory, mutable, sorted buffer:
+
+1. New writes go into the MemTable.
+2. When the MemTable reaches a size threshold, it is frozen and flushed to GFS as a new SSTable.
+3. A fresh MemTable is created for subsequent writes.
+
+Every mutation is also written to a **commit log** on GFS -- a [Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) that contains redo records for recovery if a Tablet server crashes before flushing the MemTable.
+
+For reads, BigTable merges data from both the MemTable and SSTables. Since both are sorted, the merge is efficient.
 
 ![Read and write workflow](/img/72-4.png)
 
 _Read and write workflow_
+
+:::warning
+The MemTable is the only mutable data structure in the storage path. If a Tablet server crashes before flushing, the MemTable contents are lost -- the commit log is the sole recovery mechanism. This is why the [Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) pattern is non-negotiable in LSM-based systems.
+:::

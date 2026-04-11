@@ -3,33 +3,49 @@ title: 'High-level Architecture'
 sidebar_position: 59
 ---
 
-This lesson gives a brief overview of HDFS’s architecture.
+How do you store a 10TB file on commodity machines with 1TB disks? You split it into fixed-size blocks, scatter those blocks across a cluster, and keep a single node responsible for tracking where everything lives. That is HDFS in one sentence.
 
 ## HDFS architecture
 
-All files stored in HDFS are broken into multiple fixed-size blocks, where each block is 128 megabytes in size by default (configurable on a per-file basis). Each file stored in HDFS consists of two parts: the **actual file data** and the **metadata**, i.e., how many block parts the file has, their locations and the total file size, etc. HDFS cluster primarily consists of a **NameNode** that manages the file system metadata and **DataNodes** that store the actual data.
+Every file in HDFS is split into fixed-size **blocks** (128MB by default, configurable per file). The system stores two things for each file: the **actual data** (blocks on DataNodes) and the **metadata** (block locations, file size, replication info on the NameNode).
+
+| Component | Role |
+|-----------|------|
+| **NameNode** | Single master that manages all file system metadata |
+| **DataNodes** | Worker nodes that store actual data blocks as local files |
+| **HDFS Client** | Application-facing library; talks to NameNode for metadata, directly to DataNodes for data |
 
 ![HDFS high-level architecture](/img/59-1.png)
 
 _HDFS high-level architecture_
 
-- All blocks of a file are of the same size except the last one.
-- HDFS uses **large block sizes** because it is designed to store extremely large files to enable MapReduce jobs to process them efficiently.
-- Each block is identified by a unique 64-bit ID called **BlockID**.
-- All read/write operations in HDFS operate at the block level.
-- DataNodes store each block in a separate file on the local file system and provide read/write access.
-- When a DataNode starts up, it scans through its local file system and sends the list of hosted data blocks (called BlockReport) to the NameNode.
-- The NameNode maintains two on-disk data structures to store the file system's state: an **FsImage** file and an **EditLog**. FsImage is a checkpoint of the file system metadata at some point in time, while the EditLog is a log of all of the file system metadata transactions since the image file was last created. These two files help NameNode to recover from failure.
-- User applications interact with HDFS through its client. HDFS Client interacts with NameNode for metadata, but all data transfers happen directly between the client and DataNodes.
-- To achieve high-availability, HDFS creates multiple copies of the data and distributes them on nodes throughout the cluster.
+Key design details:
+
+- All blocks of a file are the same size except the last one.
+- HDFS uses **large block sizes** because it targets extremely large files processed by MapReduce jobs -- large blocks reduce metadata overhead and improve sequential throughput.
+- Each block is identified by a unique 64-bit **BlockID**.
+- All read/write operations operate at the block level.
+- DataNodes store each block as a separate local file and serve read/write requests.
+- On startup, each DataNode scans its local file system and sends a **BlockReport** (list of hosted blocks) to the NameNode.
+- The NameNode persists file system state using two on-disk structures: **FsImage** (a checkpoint of metadata at a point in time) and **EditLog** (a [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) of all metadata changes since the last checkpoint). Together they enable crash recovery.
+- The client never sends data through the NameNode -- all data transfers happen directly between the client and DataNodes.
+- HDFS replicates every block to multiple DataNodes (default: 3) for high availability.
 
 ![HDFS block replication](/img/59-2.png)
 
 _HDFS block replication_
 
+:::tip[Interview angle]
+When asked "how would you design a distributed file system," start with this architecture: a single metadata server (NameNode) plus many storage servers (DataNodes). Then immediately call out the trade-off -- the NameNode is a single point of failure and a scalability bottleneck (all metadata must fit in its memory). This shows you understand the design's strengths *and* limits.
+:::
+
+:::warning
+The NameNode holds all metadata in memory. Every file, directory, and block consumes approximately 150 bytes. At billions of small files, the NameNode runs out of RAM -- this is a fundamental scalability ceiling, not a bug.
+:::
+
 ## Comparison between GFS and HDFS
 
-HDFS architecture is similar to GFS, although there are differences in the terminology. Here is the comparison between the two file systems:
+HDFS's architecture mirrors [GFS](/docs/gfs/google-file-system-introduction) closely, but the terminology and some design choices differ:
 
 | Feature              | GFS                                                                                        | HDFS                                                                          |
 | -------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
@@ -42,7 +58,7 @@ HDFS architecture is similar to GFS, although there are differences in the termi
 | Platform             | Linux                                                                                      | Cross platform                                                                |
 | Language             | C++                                                                                        | Java                                                                          |
 | Availability         | Internal to Google                                                                         | Open source                                                                   |
-| Monitoring           | Master receives HeartBeat from ChunkServers                                                | NameNode receives HeartBeat from DataNodes                                    |
+| Monitoring           | Master receives HeartBeat from ChunkServers                                                | NameNode receives [HeartBeat](/docs/system-design-patterns/90-9-heartbeat) from DataNodes                                    |
 | Concurrency Model    | Multiple writers, multiple readers                                                         | Write once, read many. No multiple writers                                    |
 | File Operations      | Append and random writes supported                                                         | Append only                                                                   |
 | Garbage Collection   | Deleted files renamed to special folder for later GC                                       | Deleted files renamed to hidden name for later GC                             |

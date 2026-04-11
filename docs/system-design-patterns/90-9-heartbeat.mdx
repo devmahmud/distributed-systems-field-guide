@@ -3,21 +3,55 @@ title: '9 Heartbeat'
 sidebar_position: 90
 ---
 
-Let's learn about the heartbeat and its usage.
+A server in your cluster just stopped responding. Is it dead? Is the network down? Is it just slow? And critically -- how long do you wait before you start moving its work to other nodes?
 
 ## Background
 
-In a distributed environment, work/data is distributed among servers. To efficiently route requests in such a setup, servers need to know what other servers are part of the system. Furthermore, servers should know if other servers are alive and working. In a decentralized system, whenever a request arrives at a server, the server should have enough information to decide which server is responsible for entertaining that request. This makes the timely detection of server failure an important task, which also enables the system to take corrective actions and move the data/work to another healthy server and stop the environment from further deterioration.
+In a distributed system, nodes need to know which other nodes are alive. This sounds trivial, but it's one of the fundamental challenges of distributed computing. You can't simply "check" if a remote node is alive -- all you can do is send it a message and see if it responds. If it doesn't respond, you don't know whether the node is dead, the network is partitioned, or the response is just delayed.
+
+Despite this uncertainty, the system must make a decision. Waiting too long means requests pile up on a dead node. Reacting too quickly means you might replace a node that's just experiencing a brief GC pause.
 
 ## Definition
 
-Each server periodically sends a heartbeat message to a central monitoring server or other servers in the system to show that it is still alive and functioning.
+Each server periodically sends a **heartbeat** -- a small "I'm alive" message -- to a monitoring server or to other nodes in the system. If no heartbeat is received within a timeout period, the node is presumed dead.
 
-## Solution
+## How it works
 
-Heartbeating is one of the mechanisms for detecting failures in a distributed system. If there is a central server, all servers periodically send a heartbeat message to it. If there is no central server, all servers randomly choose a set of servers and send them a heartbeat message every few seconds. This way, if no heartbeat message is received from a server for a while, the system can suspect that the server might have crashed. If there is no heartbeat within a configured timeout period, the system can conclude that the server is not alive anymore and stop sending requests to it and start working on its replacement.
+**Centralized heartbeat (leader-based systems):**
+1. Each worker node sends a heartbeat to the leader/master every few seconds
+2. The leader tracks the last heartbeat time for each node
+3. If a node misses heartbeats beyond a configured timeout, the leader marks it as dead
+4. The leader stops routing requests to the dead node and initiates recovery
+
+**Decentralized heartbeat (peer-to-peer systems):**
+1. Each node sends heartbeats to a randomly selected set of peers
+2. Nodes share heartbeat information through [gossip protocol](/docs/system-design-patterns/91-10-gossip-protocol)
+3. If a node hasn't been heard from (directly or via gossip) beyond a timeout, it's suspected dead
+
+## The timeout dilemma
+
+| Timeout too short | Timeout too long |
+|-------------------|-----------------|
+| Healthy but slow nodes get marked as dead | Dead nodes continue receiving requests |
+| Unnecessary data migration and recovery work | System performance degrades as work piles up |
+| "Flapping" -- nodes rapidly alternating between alive and dead states | Slow response to actual failures |
+
+There's no perfect timeout value. It depends on network latency, expected GC pauses, and how costly false positives are versus delayed detection. Some systems (like Cassandra) use [Phi Accrual Failure Detection](/docs/system-design-patterns/92-11-phi-accrual-failure-detection) to dynamically adjust the threshold based on observed network conditions.
+
+:::tip[Interview angle]
+Heartbeat is the simplest failure detection mechanism, and it's the right starting point in any interview answer about failure detection. But always mention the timeout trade-off -- it shows you understand that failure detection in distributed systems is fundamentally about **probability**, not certainty.
+:::
 
 ## Examples
 
-- **GFS**: The leader periodically communicates with each ChunkServer in HeartBeat messages to give instructions and collect state.
-- **HDFS**: The NameNode keeps track of DataNodes through a **heartbeat** mechanism. Each DataNode sends periodic heartbeat messages (every few seconds) to the NameNode. If a DataNode dies, then the heartbeats to the NameNode are stopped. The NameNode detects that a DataNode has died if the number of missed heartbeat messages reaches a certain threshold. The NameNode then marks the DataNode as dead and will no longer forward any I/O requests to that DataNode.
+### GFS
+The GFS master communicates with each ChunkServer through periodic heartbeat messages. These serve a dual purpose: detecting dead ChunkServers *and* carrying instructions (like creating or deleting chunks) and collecting state.
+
+### HDFS
+The [NameNode](/docs/hdfs/hadoop-distributed-file-system-introduction) tracks DataNodes through heartbeats sent every few seconds. If a DataNode misses enough consecutive heartbeats, the NameNode marks it as dead, stops routing I/O to it, and begins re-replicating the blocks it held to maintain the target replication factor.
+
+### Kafka
+Kafka brokers send heartbeats to ZooKeeper to maintain their session. If a broker's session expires (no heartbeats received), ZooKeeper notifies the controller broker, which reassigns that broker's partition leadership to other brokers.
+
+### Chubby
+[Chubby](/docs/chubby/chubby-introduction) uses a session-based heartbeat mechanism. Clients maintain a session with the Chubby master through periodic KeepAlive messages. If the session lapses, the client loses its locks and cached data -- a deliberate design choice that prevents stale locks from persisting.

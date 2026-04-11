@@ -3,50 +3,76 @@ title: 'Vector Clocks and Conflicting Data'
 sidebar_position: 6
 ---
 
-As described in the [previous lesson](/docs/dynamo/replication#sloppy-quorum-and-handling-of-temporary-failures), sloppy quorum means multiple conflicting values against the same key can exist in the system and must be resolved somehow. Let's understand how this can happen.
+As we saw in the [previous chapter](/docs/dynamo/replication), sloppy quorum allows concurrent writes to the same key on non-overlapping sets of nodes. This means multiple conflicting versions can coexist. How does Dynamo detect and resolve these conflicts?
 
-## What is clock skew?
+## Why wall clocks don't work
 
-On a single machine, all we need to know about is the absolute or **wall clock** time: suppose we perform a write to key `k` with timestamp `t1` and then perform another write to `k` with timestamp `t2`. Since `t2 > t1`, the second write must have been newer than the first write, and therefore the database can safely overwrite the original value.
+On a single machine, timestamps are enough to order events: write at `t=1`, then write at `t=2` -- clearly, the second is newer.
 
-In a distributed system, this assumption does not hold. The problem is **clock skew**, i.e., different clocks tend to run at different rates, so we cannot assume that time `t` on node `a` happened before time `t + 1` on node `b`. The most practical techniques that help with synchronizing clocks, like
-
-NTP, still do not guarantee that every clock in a distributed system is synchronized at all times. So, without special hardware like GPS units and atomic clocks, just using wall clock timestamps is not enough.
+In a distributed system, this breaks because of **clock skew** -- different machines have different clocks, and they drift apart over time. Even with [NTP](https://en.wikipedia.org/wiki/Network_Time_Protocol) synchronization, clocks can differ by milliseconds. You can't reliably say that event at time `t` on Node A happened before event at time `t+1` on Node B.
 
 :::info[NTP]
-
-NTP stands for Network Time Protocol, and is used to synchronize clock time between computer systems in a network. NTP is one of the oldest parts of the TCP/IP protocol suite.
-
+Network Time Protocol synchronizes clocks across machines but cannot guarantee perfect synchronization. Typical accuracy is 1-10ms on a LAN -- enough uncertainty to make timestamp-based ordering unreliable for concurrent writes.
 :::
 
 ## What is a vector clock?
 
-Instead of employing tight synchronization mechanics, Dynamo uses something called **vector clock** in order to **capture causality between different versions of the same object**. A vector clock is effectively a list of **`(node, counter)`** pairs. One vector clock is associated with every version of every object stored in Dynamo. One can determine whether two versions of an object are on parallel branches or have a causal ordering by examining their vector clocks. If the counters on the first object's clock are less-than-or-equal to all of the nodes in the second clock, then the first is an ancestor of the second and can be forgotten. Otherwise, the two changes are considered to be in conflict and require reconciliation. Dynamo resolves these conflicts at read-time. Let’s understand this with an example:
+Instead of timestamps, Dynamo uses **vector clocks** to track causal relationships between versions. A vector clock is a list of `(node, counter)` pairs -- one entry for each node that has written to the data.
 
-1.  Server `A` serves a write to key `k1`, with the value `foo`. It assigns it a version of `[A:1]`. This write gets replicated to server `B`.
-2.  Server `A` serves a write to key `k1`, with value `bar`. It assigns it a version of `[A:2]`. This write also gets replicated to server `B`.
-3.  A network partition occurs. `A` and `B` cannot talk to each other.
-4.  Server `A` serves a write to key `k1`, with the value `baz`. It assigns it a version of `[A:3]`. It cannot replicate it to server `B`, but it gets stored in a hinted handoff buffer on another server.
-5.  Server `B` sees a write to key `k1`, with the value `bax`. It assigns it a version of `[B:1]`. It cannot replicate it to server `A`, but it gets stored in a hinted handoff buffer on another server.
-6.  The network heals. Server `A` and `B` can talk to each other again.
-7.  Either server gets a read request for key `k1`. It sees the same key with different versions `[A:3]` and `[A:2][B:1]`, but it does not know which one is newer. It returns both and tells the client to figure out the version and write the newer version back into the system.
+**Rule for comparing versions:** If every counter in version A ≤ the corresponding counter in version B, then A is an ancestor of B (B is newer, A can be discarded). If neither version dominates the other, they are **concurrent** (conflicting) and must be reconciled.
+
+## Walkthrough: how conflicts arise and get detected
+
+Let's trace a concrete scenario:
+
+| Step | What happens | Vector clock |
+|------|-------------|-------------|
+| 1 | Server A writes `k1 = "foo"` | `[A:1]` → replicated to B |
+| 2 | Server A updates `k1 = "bar"` | `[A:2]` → replicated to B |
+| 3 | **Network partition** -- A and B can't communicate | |
+| 4 | Server A writes `k1 = "baz"` | `[A:3]` (can't reach B, stored as hint elsewhere) |
+| 5 | Server B writes `k1 = "bax"` | `[A:2, B:1]` (can't reach A, stored as hint elsewhere) |
+| 6 | **Partition heals** | |
+| 7 | Read for `k1` sees both versions | `[A:3]` vs. `[A:2, B:1]` -- **concurrent!** |
+
+At step 7, neither version dominates: `[A:3]` has A:3 > A:2, but `[A:2, B:1]` has B:1 > B:0. The system returns **both versions** to the client and says: "You figure it out."
 
 ![Conflict resolution using vector clocks](/img/06-01.png)
-
 _Conflict resolution using vector clocks_
 
-As we saw in the above example, most of the time, new versions subsume the previous version(s), and the system itself can determine the correct version (e.g., `[A:2]` is newer than `[A:1]`). However, version branching may happen in the presence of failures combined with concurrent updates, resulting in conflicting versions of an object. In these cases, the system cannot reconcile the multiple versions of the same object, and the client must perform the reconciliation to collapse multiple branches of data evolution back into one (_this process is called semantic reconciliation_). A typical example of a collapse operation is "merging" different versions of a customer's shopping cart. Using this reconciliation mechanism, an add operation (i.e., adding an item to the cart) is never lost. However, deleted items can resurface.
+Most of the time, new versions cleanly supersede old ones (e.g., `[A:2]` is an obvious successor to `[A:1]`). Branching only happens when failures combine with concurrent writes. But when it does happen, **Dynamo pushes resolution to the client** -- because the client has semantic knowledge about the data.
 
-> **Resolving conflicts is similar to how Git works. If Git can merge different versions into one, merging is done automatically. If not, the client (i.e., the developer) has to reconcile conflicts manually.**
+> **Think of it like Git.** If Git can merge two branches automatically, it does. If not, the developer resolves the conflict manually. Dynamo works the same way -- vector clocks detect the conflict, the client resolves it.
 
-Dynamo truncates vector clocks (_oldest first_) when they grow too large. If Dynamo ends up deleting older vector clocks that are required to reconcile an object's state, Dynamo would not be able to achieve eventual consistency. Dynamo's authors note that this is a potential problem but do not specify how this may be addressed. They do mention that this problem has not yet surfaced in any of their production systems.
+:::tip[Shopping cart example]
+For Amazon's shopping cart, the reconciliation strategy is a **union**: merge all items from all conflicting versions. This means an `add` is never lost -- if you added an item on one version and your friend added another item on a different version, both items appear in the merged cart. The downside: deleted items can "resurface" if a conflict merges an older version that still had the deleted item.
+:::
 
-## Conflict-free replicated data types (CRDTs)
+## Vector clock truncation: a known weakness
 
-A more straightforward way to handle conflicts is through the use of **CRDTs**. To make use of CRDTs, we need to model our data in such a way that concurrent changes can be applied to the data in any order and will produce the same end result. This way, the system does not need to worry about any ordering guarantees. Amazon's shopping cart is an excellent example of CRDT. When a user adds two items (A & B) to the cart, these two operations of adding A & B can be done on any node and with any order, as the end result is the two items are added to the cart. (_Removing from the shopping cart is modeled as a negative add._) The idea that any two nodes that have received the same set of updates will see the same end result is called **strong eventual consistency**. Riak has a few [built-in CRDTs](https://docs.riak.com/riak/kv/2.2.0/developing/data-types/).
+Vector clocks grow over time -- one entry per node that has ever written to the key. In a large cluster with many nodes, this can become expensive. Dynamo truncates vector clocks (removing the oldest entries) when they exceed a size threshold.
 
-## Last-write-wins (LWW)
+The risk: if a truncated entry is needed to reconcile a conflict, Dynamo loses the ability to determine causal ordering and falls back to less precise reconciliation. The Dynamo authors acknowledge this as a potential problem but report it hasn't surfaced in production.
 
-Unfortunately, it is not easy to model the data as CRDTs. In many cases, it involves too much effort. Therefore, vector clocks with client-side resolution are considered good enough.
+## Alternatives to vector clocks
 
-Instead of vector clocks, Dynamo also offers ways to resolve the conflicts automatically on the server-side. Dynamo (_and Apache Cassandra_) often uses a simple conflict resolution policy: **last-write-wins (LWW)**, based on the wall-clock timestamp. LWW can easily end up losing data. For example, if two conflicting writes happen simultaneously, it is equivalent to flipping a coin on which write to throw away.
+### Conflict-free Replicated Data Types (CRDTs)
+
+If you model your data so that concurrent changes can be applied **in any order** and produce the same result, conflicts resolve automatically. Amazon's shopping cart is a natural CRDT: adding items A and B can happen in any order, and the result is always \{A, B\}. Deletions are modeled as "negative adds."
+
+This gives you **strong eventual consistency**: any two nodes that have received the same set of updates will converge to the same state, regardless of the order they applied them.
+
+[Riak](https://docs.riak.com/riak/kv/2.2.0/developing/data-types/) provides built-in CRDTs.
+
+### Last-Write-Wins (LWW)
+
+The simplest approach: use wall-clock timestamps and keep whichever version has the later timestamp. This is what [Cassandra](/docs/cassandra/cassandra-introduction) chose instead of vector clocks. The advantage: no client-side conflict resolution. The disadvantage: **concurrent writes silently lose data** -- equivalent to flipping a coin on which write to discard.
+
+:::tip[Interview angle]
+When discussing conflict resolution, present the spectrum:
+1. **Vector clocks** -- detect conflicts, push resolution to the client (Dynamo)
+2. **CRDTs** -- model data so conflicts resolve automatically (Riak)
+3. **Last-write-wins** -- simple but lossy (Cassandra)
+
+The right choice depends on whether data loss is acceptable. For a shopping cart, LWW could lose items -- unacceptable. For a timestamp or counter, LWW is fine.
+:::

@@ -3,102 +3,88 @@ title: '2 Consistent Hashing'
 sidebar_position: 83
 ---
 
-Let's learn about Consistent Hashing and its usage.
+You have 4 servers storing user data. You hash each user's ID and take `hash % 4` to pick a server. It works perfectly -- until you add a 5th server. Now it's `hash % 5`, and almost *every* key maps to a different server. You'd need to move nearly all your data. At scale, that's a disaster.
+
+Consistent hashing solves this by ensuring that **adding or removing a server moves only a small fraction of keys**.
 
 ## Background
 
-The act of distributing data across a set of nodes is called **data partitioning**. There are two challenges when we try to distribute data:
+**Data partitioning** -- distributing data across multiple nodes -- is fundamental to any scalable system. Two challenges arise:
 
-1.  How do we know on which node a particular piece of data will be stored?
-2.  When we add or remove nodes, how do we know what data will be moved from existing nodes to the new nodes? Additionally, how can we minimize data movement when nodes join or leave?
+1. Given a key, which node stores it?
+2. When nodes join or leave, how do you minimize the data that needs to move?
 
-A naive approach will use a suitable hash function that maps the data key to a number. Then, find the server by applying modulo on this number and the total number of servers. For example:
+The naive approach (`hash(key) % N`) solves #1 but fails catastrophically at #2. Every time N changes, most keys remap to different nodes.
 
 ![Data partitioning using simple hashing](/img/c-hashing-1.png)
-
 _Data partitioning using simple hashing_
-
-The scheme described in the above diagram solves the problem of finding a server for storing/retrieving the data. But when we add or remove a server, we have to remap all the keys and move our data based on the new server count, which will be a complete mess!
 
 ## Definition
 
-Use the Consistent Hashing algorithm to distribute data across nodes. Consistent Hashing maps data to physical nodes and ensures that **only a small set of keys move when servers are added or removed**.
+**Consistent hashing** maps both data and nodes onto the same hash ring, so that each node is responsible for the keys between it and its predecessor on the ring. When a node is added or removed, only the keys in the affected range move -- everything else stays put.
 
-## Solution
+## How it works
 
-Consistent Hashing technique stores the data managed by a distributed system in a ring. Each node in the ring is assigned a range of data. Here is an example of the consistent hash ring:
+Imagine the hash space as a **ring** (the output of the hash function wraps around). Each node is placed on the ring at a position determined by hashing its identifier. Each key is also hashed onto the ring, and it's stored on the first node you encounter walking clockwise from the key's position.
 
 ![Consistent Hashing ring](/img/c-hashing-2.png)
-
 _Consistent Hashing ring_
 
-With consistent hashing, the ring is divided into smaller, predefined ranges. Each node is assigned one of these ranges. The start of the range is called a **token**. This means that each node will be assigned one token. The range assigned to each node is computed as follows:
+The ring is divided into ranges, each owned by a node. The start of a range is called a **token**:
 
-**Range start:**  Token value  
-**Range end:**    Next token value - 1
+| Server | Token | Range |
+|--------|-------|-------|
+| Server 1 | 1 | 1 – 25 |
+| Server 2 | 26 | 26 – 50 |
+| Server 3 | 51 | 51 – 75 |
+| Server 4 | 76 | 76 – 100 |
 
-Here are the tokens and data ranges of the four nodes described in the above diagram:
-
-| Server   | Token | Range Start | Range End |
-| -------- | ----- | ----------- | --------- |
-| Server 1 | 1     | 1           | 25        |
-| Server 2 | 26    | 26          | 50        |
-| Server 3 | 51    | 51          | 75        |
-| Server 4 | 76    | 76          | 100       |
-
-Whenever the system needs to read or write data, the first step it performs is to apply the
-
-**MD5 hashing algorithm** to the key. The output of this hashing algorithm determines within which range the data lies and hence, on which node the data will be stored. As we saw above, each node is supposed to store data for a fixed range. Thus, the hash generated from the key tells us the node where the data will be stored.
-
-:::info[MD5 Hash]
-
-The MD5 (aka MD5 Message-Digest Algorithm) is a hashing function that accepts a message of any length as input and returns as output a fixed-length digest value.
-
-:::
+To find where a key lives: hash the key (e.g., MD5), map the result to the ring, and walk clockwise to the first node.
 
 ![Distributing data on the Consistent Hashing ring](/img/c-hashing-3.png)
-
 _Distributing data on the Consistent Hashing ring_
 
-The Consistent Hashing scheme described above works great when a node is added or removed from the ring, as in these cases, since only the next node is affected. For example, when a node is removed, the next node becomes responsible for all of the keys stored on the outgoing node. However, this scheme can **result in non-uniform data and load distribution**. This problem can be solved with the help of Virtual nodes.
+**Why this is better:** When a node is removed, only its keys move -- to the next node clockwise. When a node is added, it takes over a portion of the next node's range. Everything else is untouched.
 
-### Virtual nodes
-
-Adding and removing nodes in any distributed system is quite common. Existing nodes can die and may need to be decommissioned. Similarly, new nodes may be added to an existing cluster to meet growing demands. To efficiently handle these scenarios, Consistent Hashing makes use of virtual nodes (or Vnodes).
-
-As we saw above, the basic Consistent Hashing algorithm assigns a single token (or a consecutive hash range) to each physical node. This was a static division of ranges that requires calculating tokens based on a given number of nodes. This scheme made adding or replacing a node an expensive operation, as, in this case, we would like to rebalance and distribute the data to all other nodes, resulting in moving a lot of data. Here are a few potential issues associated with a manual and fixed division of the ranges:
-
-- **Adding or removing nodes**: Adding or removing nodes will result in recomputing the tokens causing a significant administrative overhead for a large cluster.
-- **Hotspots**: Since each node is assigned one large range, if the data is not evenly distributed, some nodes can become **hotspots**.
-
-:::info[Hotspots]
-
-The MD5 (aka MD5 Message-Digest Algorithm) is a hashing function that accepts a message of any length as input and returns as output a fixed-length digest value.
-
+:::tip[The math]
+With simple hashing (`hash % N`), adding one node to a 100-node cluster remaps ~99% of keys. With consistent hashing, adding one node remaps only ~1/N of keys (~1%). At scale, this is the difference between a manageable migration and a system-wide storm.
 :::
 
-- **Node rebuilding**: Since each node's data might be replicated (for fault-tolerance) on a fixed number of other nodes, when we need to rebuild a node, only its replica nodes can provide the data. This puts a lot of pressure on the replica nodes and can lead to service degradation.
+## The problem: uneven distribution
 
-To handle these issues, Consistent Hashing introduces a new scheme of distributing the tokens to physical nodes. Instead of assigning a single token to a node, the hash range is divided into multiple smaller ranges, and each physical node is assigned several of these smaller ranges. Each of these subranges is considered a Vnode. With Vnodes, instead of a node being responsible for just one token, it is responsible for many tokens (or subranges).
+With basic consistent hashing, each node owns one range on the ring. This creates two issues:
+
+- **Hotspots**: If keys aren't uniformly distributed, some nodes get far more data than others
+- **Expensive rebalancing**: Adding a node only relieves load from one neighbor, not the whole cluster
+- **Slow rebuilding**: If a node dies, only its replica nodes can provide the data -- a small set under heavy pressure
+
+## Virtual nodes (Vnodes): the fix
+
+Instead of assigning each physical node one position on the ring, assign it **many** positions (virtual nodes). Each vnode owns a small range, and a single physical node might have 256 vnodes scattered across the ring.
 
 ![Comparing Consistent Hashing ring with and without Vnodes](/img/c-hashing-4.png)
-
 _Comparing Consistent Hashing ring with and without Vnodes_
 
-Practically, Vnodes are **randomly distributed** across the cluster and are generally **non-contiguous** so that no two neighboring Vnodes are assigned to the same physical node or rack. Additionally, nodes do carry replicas of other nodes for fault tolerance. Also, since there can be heterogeneous machines in the clusters, some servers might hold more Vnodes than others. The figure below shows how physical nodes A, B, C, D, & E use Vnodes of the Consistent Hash ring. Each physical node is assigned a set of Vnodes and each Vnode is replicated once.
-
 ![Mapping Vnodes to physical nodes on a Consistent Hashing ring](/img/c-hashing-5.png)
-
 _Mapping Vnodes to physical nodes on a Consistent Hashing ring_
 
-#### Advantages of Vnodes
+### Why vnodes matter
 
-Vnodes gives the following advantages:
+| Problem | How vnodes solve it |
+|---------|-------------------|
+| **Uneven load** | Many small ranges per node averages out to even distribution |
+| **Slow rebalancing** | Adding a node takes vnodes from *many* existing nodes, not just one neighbor |
+| **Heterogeneous hardware** | Powerful machines get more vnodes; weaker machines get fewer |
+| **Faster rebuilding** | Many nodes participate in rebuilding (each contributing a few vnodes), instead of overloading a few replicas |
 
-1.  As Vnodes help spread the load more evenly across the physical nodes on the cluster by dividing the hash ranges into smaller subranges, this speeds up the rebalancing process after adding or removing nodes. When a new node is added, it receives many Vnodes from the existing nodes to maintain a balanced cluster. Similarly, when a node needs to be rebuilt, instead of getting data from a fixed number of replicas, many nodes participate in the rebuild process.
-2.  Vnodes make it easier to maintain a cluster containing heterogeneous machines. This means, with Vnodes, we can assign a high number of sub-ranges to a powerful server and a lower number of sub-ranges to a less powerful server.
-3.  In contrast to one big range, since Vnodes help assign smaller ranges to each physical node, this decreases the probability of hotspots.
+:::tip[Interview angle]
+Consistent hashing is the default answer to "How do you distribute data across nodes?" Always mention vnodes as the refinement -- it shows you understand the practical limitations of the basic algorithm. The key phrase: "Consistent hashing with virtual nodes ensures even distribution and minimal data movement when the cluster changes."
+:::
 
 ## Examples
 
-**Dynamo** and **Cassandra** use Consistent Hashing to distribute their data across nodes.
+### Dynamo
+[Dynamo](/docs/dynamo/dynamo-introduction) uses consistent hashing with vnodes as its core data distribution mechanism. Each key is hashed with MD5 to determine which vnode (and therefore which physical node) owns it. See [Data Partitioning](/docs/dynamo/data-partitioning) for the full details.
+
+### Cassandra
+[Cassandra](/docs/cassandra/cassandra-introduction) adopted the same approach -- consistent hashing with vnodes -- directly from Dynamo. Each Cassandra node is assigned multiple tokens on the ring. The number of vnodes per node is configurable, allowing heterogeneous clusters.

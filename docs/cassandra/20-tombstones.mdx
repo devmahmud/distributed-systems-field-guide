@@ -3,13 +3,41 @@ title: 'Tombstones'
 sidebar_position: 20
 ---
 
-An interesting case with Cassandra can be when we delete some data for a node that is down or unreachable, that node could miss a delete. When that node comes back online later and a repair occurs, the node could "resurrect" the data that had been previously deleted by re-sharing it with other nodes. To prevent deleted data from being reintroduced, Cassandra uses a concept called a tombstone. A tombstone is similar to the idea of a "**soft delete**" from the relational database world. When we delete data, Cassandra does not delete it right away, instead associates a tombstone with it, with a time to expiry. In other words, a tombstone is a marker that is kept to indicate data that has been deleted. When we execute a delete operation, the data is not immediately deleted. Instead, it's treated as an update operation that places a tombstone on the value.
+In a distributed system, deleting data is surprisingly dangerous. If you delete a record on Node A while Node B is down, Node B still has the old data. When Node B comes back online and syncs with Node A, the deleted data could **reappear** -- Node B thinks it has data that A is missing and helpfully "repairs" it.
 
-Each tombstone has an expiry time associated with it, representing the amount of time that nodes will wait before removing the data permanently. By default, each tombstone has an expiry of ten days. The purpose of this delay is to give a node that is unavailable time to recover. If a node is down longer than this value, then it should be treated as failed and replaced. **Tombstones are removed as part of compaction**. During compaction, any row with an expired tombstone will not be propagated further.
+Cassandra prevents this with **tombstones** -- markers that say "this data was intentionally deleted."
 
-## Common problems associated with Tombstones
+## How tombstones work
 
-Tombstones make Cassandra writes actions efficient because the data is not removed right away when deleted. Instead, it is removed later during compaction. Having said that, Tombstones cause the following problems:
+When you execute a DELETE in Cassandra, the data isn't actually removed. Instead, Cassandra writes a **tombstone** -- a special marker with:
+- The key of the deleted data
+- A timestamp (when the delete happened)
+- A **TTL** (time-to-live) -- how long the tombstone persists (default: 10 days)
 
-- As a tombstone itself is a record, **it takes storage space**. Hence, it should be kept in mind that upon deletion, the application will end up increasing the data size instead of shrinking it. Furthermore, if there are a lot of tombstones, the available storage for the application could be substantially reduced.
-- When a table accumulates many tombstones, read queries on that table could become slow and can cause serious performance problems like timeouts. This is because we have to read much more data until the actual compaction happens and removes the tombstones.
+The tombstone is treated like any other write: it goes to the commit log, the MemTable, and eventually an SSTable. During reads, tombstones override the data they mark -- the system knows this data was deleted, not missing.
+
+### Why the 10-day default?
+
+The TTL gives downed nodes time to recover and receive the tombstone via [read repair](/docs/system-design-patterns/100-19-read-repair) or [hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff). If a node is down for less than 10 days, it will learn about the deletion when it comes back. If it's down for longer, it should be treated as permanently failed and replaced.
+
+### Tombstone removal
+
+Tombstones are removed during [compaction](/docs/cassandra/compaction). When compaction encounters a tombstone whose TTL has expired, it discards both the tombstone and the underlying data permanently.
+
+## Common problems with tombstones
+
+Tombstones are a necessary mechanism, but they create real operational challenges:
+
+| Problem | Why it happens | Impact |
+|---------|---------------|--------|
+| **Increased storage** | A delete *adds* data (the tombstone) instead of removing it | Disk usage temporarily increases after deletes |
+| **Read performance degradation** | Reads must scan through tombstones to find live data | Tables with many tombstones become slow to read; can cause timeouts |
+| **Tombstone accumulation** | Frequent deletes without compaction build up tombstones | Memory and disk pressure; degraded read latency |
+
+:::warning[The tombstone read problem]
+If your application frequently deletes and re-inserts data in the same partition, tombstones accumulate. A read on that partition must scan through all tombstones to find live data. This can cause read timeouts and is one of the most common Cassandra performance issues in production. The fix: model your data to minimize deletes, or use Time-Window Compaction to age out entire SSTables.
+:::
+
+:::tip[Interview angle]
+Tombstones illustrate a fundamental challenge in distributed systems: you can't just "delete" data because replicas that are offline might bring it back. The solution (soft deletes with TTLs) is a trade-off: you prevent zombie data but temporarily use more space and slow down reads. This applies beyond Cassandra -- any eventually consistent system with background repair faces the same problem.
+:::

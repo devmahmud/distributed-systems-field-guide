@@ -3,37 +3,77 @@ title: 'BigTable Introduction'
 sidebar_position: 68
 ---
 
-Let’s explore Bigtable and its use cases.
-
 ## Goal
 
-Design a distributed and scalable system that can store a huge amount of structured data. The data will be indexed by a row key where each row can have an unbounded number of columns.
+Design a distributed and scalable system that can store a huge amount of structured data, indexed by a row key, where each row can have an unbounded number of columns.
+
+## Why BigTable matters
+
+Google Search indexes hundreds of billions of web pages. Google Earth serves satellite imagery for the entire planet. Google Analytics tracks events across millions of websites. Each of these services has different requirements -- different data sizes, different latency needs, different query patterns -- but they all share one thing: the data is *massive* and needs to be accessed fast.
+
+In 2005, no commercial database could handle this. Relational databases couldn't scale to petabytes. Key-value stores like [Dynamo](/docs/dynamo/dynamo-introduction) lacked the ability to organize data into columns and rows. Google needed a system that combined the scalability of a distributed system with the structure of a database, without the overhead of SQL.
+
+BigTable was the answer: a **wide-column store** that can handle petabytes of data across thousands of machines while providing **millisecond-level reads**. It trades away SQL, transactions, and joins in exchange for raw scalability and performance.
+
+:::tip[Interview insight]
+BigTable is the case study for **CP systems that still achieve high performance**. Where Dynamo chose availability, BigTable chose **strong consistency** -- and shows that with careful architecture (single master for metadata, distributed storage for data), you can have consistency without sacrificing practical availability.
+:::
 
 ## What is BigTable?
 
-BigTable is a **distributed** and **massively scalable** wide-column store. It is designed to store huge sets of structured data. As its name suggests, BigTable provides storage for very big tables (often in the terabyte range).
+BigTable is a **distributed, massively scalable wide-column store** designed to handle petabytes of structured data across thousands of commodity servers.
 
-In terms of the CAP theorem, BigTable is a CP system, i.e., **it has strictly consistent reads and writes**. BigTable can be used as an input source or output destination for [MapReduce](https://hadoop.apache.org/docs/r1.2.1/mapred_tutorial.html) jobs.
+| Property | Detail |
+|----------|--------|
+| **CAP classification** | **CP** -- strictly consistent reads and writes |
+| **Data model** | Wide-column: rows identified by row key, data organized into column families |
+| **Architecture** | Leader-based: single master coordinates metadata, tablet servers handle data |
+| **Depends on** | [GFS](/docs/gfs/google-file-system-introduction) for storage, [Chubby](/docs/chubby/chubby-introduction) for coordination |
+| **Scale** | Petabytes of data, billions of rows, thousands of machines |
+
+:::info[The Google stack]
+BigTable doesn't exist in isolation -- it sits on top of two other Google systems we cover in this course:
+- **GFS** provides the underlying distributed file storage (where BigTable's SSTables live on disk)
+- **Chubby** provides distributed locking and coordination (master election, schema storage, bootstrap)
+
+Understanding all three systems together gives you a complete picture of how Google builds infrastructure in layers.
+:::
 
 ## Background
 
-BigTable was developed at Google and has been in use since 2005 in dozens of Google services. Because of the large scale of its services, Google could not use commercial databases. Also, the cost of using an external solution would have been too high. That is why Google chose to build an in-house solution. BigTable is a highly available and high-performing database that powers multiple applications across Google — where each application has different needs in terms of the size of data to be stored and latency with which results are expected.
+BigTable was developed at Google starting in 2004 and has been in production since 2005. Google couldn't use commercial databases at their scale, and the cost would have been prohibitive even if they could.
 
-Though BigTable is not open-source itself, its paper was crucial in inspiring powerful open-source databases like [Cassandra](https://cassandra.apache.org/) (which borrows BigTable's data model), [HBase](https://hbase.apache.org/) (a distributed non-relational database) and [Hypertable](https://hypertable.org/).
+The BigTable paper (2006) was enormously influential, inspiring:
+- [Apache HBase](https://hbase.apache.org/) -- the most direct open-source clone
+- [Cassandra](https://cassandra.apache.org/) -- which borrowed BigTable's data model but used Dynamo's architecture
+- [Hypertable](https://hypertable.org/) -- another open-source wide-column store
+
+:::tip[BigTable vs. Cassandra: same data model, opposite architectures]
+Both use column families and sparse rows. But BigTable has a **single master** (CP, strong consistency) while Cassandra is **peer-to-peer** (AP, eventual consistency). This is one of the most instructive comparisons in distributed systems -- the same data model can be built on fundamentally different architectures with very different trade-offs.
+:::
 
 ## BigTable use cases
 
-Google built BigTable to store large amounts of data and perform thousands of queries per second on that data. Examples of BigTable data are billions of URLs with many versions per page, petabytes of Google Earth data, and billions of users' search data.
+**Good fit:**
+- **Web indexing** -- Billions of URLs, each with page content, links, crawl metadata, PageRank. BigTable's row-per-URL model handles this naturally.
+- **Time-series data** -- Naturally ordered by row key (timestamp), with columns for different metrics.
+- **IoT and sensor data** -- High-throughput writes of structured streams.
+- **User profile data** -- Hundreds of millions of users, each with sparse, varying attributes.
+- **Financial data** -- Time-series with strong consistency requirements.
 
-BigTable is suitable to store large datasets that are greater than one TB where each row is less than 10MB. Since BigTable does not provide ACID (atomicity, consistency, isolation, durability) properties or transaction support, Online Transaction Processing ([OLTP](https://en.wikipedia.org/wiki/Online_transaction_processing)) applications with transaction processes should not use BigTable. For BigTable, data should be structured in the form of key-value pairs or rows-columns. Non-structured data like images or movies should not be stored in BigTable.
+**Poor fit:**
+- **OLTP with transactions** -- BigTable provides no ACID guarantees or multi-row transactions.
+- **Unstructured data** -- Images, videos, and blobs should live in a file system (like GFS), not BigTable.
+- **Small datasets** -- The operational overhead of BigTable isn't justified for data that fits on one machine.
+- **Complex relational queries** -- No joins, no SQL, no secondary indexes (in the original design).
 
-Here are the examples of data that Google stores in BigTable:
+## What's next
 
-- URL and its related data, e.g., PageRank, page contents, crawl metadata (e.g., when a page was crawled, what was the response code, etc.), links, anchors (links pointing to a page). There are billions of URLs with many versions of a page.
-- Per-user data, e.g., preference settings, recent queries/search results. Google has hundreds of millions of users.
-
-**BigTable can be used to store the following types of data:**
-
-1.  Time series data: As the data is naturally ordered
-2.  Internet of Things (IoT) data: Constant streams of writes
-3.  Financial Data: Often represented as time-series data
+In the following chapters, we'll explore:
+- BigTable's [data model](/docs/bigtable/bigtable-data-model) -- rows, column families, and timestamps
+- [System APIs](/docs/bigtable/system-apis) for reading and writing data
+- [Partitioning and architecture](/docs/bigtable/partitioning-and-high-level-architecture) -- how data is split into tablets
+- [SSTables](/docs/bigtable/sstable) -- the on-disk storage format
+- How [GFS and Chubby](/docs/bigtable/gfs-and-chubby) underpin BigTable
+- The anatomy of [read and write operations](/docs/bigtable/the-life-of-bigtables-read-write-operations)
+- [Fault tolerance and compaction](/docs/bigtable/fault-tolerance-and-compaction)

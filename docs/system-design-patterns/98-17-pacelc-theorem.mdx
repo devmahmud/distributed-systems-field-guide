@@ -3,31 +3,57 @@ title: '17 PACELC Theorem'
 sidebar_position: 98
 ---
 
-Let's learn about the PACELC theorem and its usage.
+The [CAP theorem](/docs/system-design-patterns/97-16-cap-theorem) tells you what happens during a network partition: choose consistency or availability. But partitions are rare. Most of the time, your system is running normally. During those normal times, what's the trade-off?
+
+CAP says nothing about this. PACELC fills the gap.
 
 ## Background
 
-We cannot avoid partition in a distributed system, therefore, according to the CAP theorem, a distributed system should choose between consistency or availability. **ACID** (Atomicity, Consistency, Isolation, Durability) databases, such as RDBMSs like MySQL, Oracle, and Microsoft SQL Server, chose consistency (refuse response if it cannot check with peers), while **BASE** (Basically Available, Soft-state, Eventually consistent) databases, such as NoSQL databases like MongoDB, Cassandra, and Redis, chose availability (respond with local data without ensuring it is the latest with its peers).
+CAP tells you: during a partition (P), choose availability (A) or consistency (C). But real systems spend most of their time *not* partitioned. And even without partitions, there's a fundamental tension: replicating data takes time. If you wait for all replicas to confirm before responding, you get consistency but higher latency. If you respond after writing to one replica, you get low latency but risk stale reads.
 
-**One place where the CAP theorem is silent is what happens when there is no network partition?** What choices does a distributed system have when there is no partition?
+This latency-consistency trade-off exists **all the time**, not just during partitions. CAP doesn't capture it.
 
 ## Definition
 
-The PACELC theorem states that in a system that replicates data:
+The PACELC theorem (pronounced "pass-elk") extends CAP:
 
-- if there is a partition ('P'), a distributed system can tradeoff between availability and consistency (i.e., 'A' and 'C');
-- else ('E'), when the system is running normally in the absence of partitions, the system can tradeoff between latency ('L') and consistency ('C').
+> **If** there is a **P**artition, trade off **A**vailability and **C**onsistency;  
+> **E**lse (normal operation), trade off **L**atency and **C**onsistency.
+
+Every replicated distributed system falls into one of four categories:
+
+| Category | During partition | During normal operation | Example systems |
+|----------|-----------------|----------------------|-----------------|
+| **PA/EL** | Choose availability | Choose low latency | Dynamo, Cassandra |
+| **PA/EC** | Choose availability | Choose consistency | MongoDB (default config) |
+| **PC/EL** | Choose consistency | Choose low latency | (rare -- most CP systems also choose consistency normally) |
+| **PC/EC** | Choose consistency | Choose consistency | BigTable, HBase, Chubby |
 
 ![PACELC theorem](/img/pacelc-theorem.png)
-
 _PACELC theorem_
 
-## Solution
+## Why PACELC matters more than CAP
 
-The first part of the theorem (**PAC**) is the same as the CAP theorem, and the **ELC** is the extension. The whole thesis is assuming we maintain high availability by replication. So, when there is a failure, CAP theorem prevails. But if not, we still have to consider the tradeoff between consistency and latency of a replicated system.
+CAP describes an extreme scenario (partitions). PACELC describes **everyday behavior**. The "ELC" half is actually more useful for system design because it captures the trade-off you face on every single request:
 
-## Examples
+- **Low latency**: Respond after writing to one or few replicas. The client is happy (fast response), but some replicas may be stale.
+- **Strong consistency**: Wait for a quorum or all replicas to confirm. The client always sees the latest data, but at higher latency.
 
-- **Dynamo and Cassandra** are **PA/EL** systems: They choose availability over consistency when a partition occurs; otherwise, they choose lower latency.
-- **BigTable and HBase** are **PC/EC** systems: They will always choose consistency, giving up availability and lower latency.
-- **MongoDB** can be considered **PA/EC** (default configuration): MongoDB works in a primary/secondaries configuration. In the default configuration, all writes and reads are performed on the primary. As all replication is done asynchronously (from primary to secondaries), when there is a network partition in which primary is lost or becomes isolated on the minority side, there is a chance of losing data that is unreplicated to secondaries, hence there is a loss of consistency during partitions. Therefore it can be concluded that **in the case of a network partition, MongoDB chooses availability, but otherwise guarantees consistency**. Alternately, when MongoDB is configured to write on majority replicas and read from the primary, it could be categorized as PC/EC.
+:::tip[The practical insight]
+When you choose a database, you're mostly choosing the ELC behavior, not the PAC behavior. Partitions are rare; latency vs. consistency affects every request. Dynamo and Cassandra (PA/EL) are fast but eventually consistent. BigTable and HBase (PC/EC) are consistent but slower (replication must complete before responding).
+:::
+
+## Examples from this course
+
+### Dynamo and Cassandra (PA/EL)
+During a partition, they keep serving requests (availability over consistency). During normal operation, they respond quickly without waiting for all replicas (latency over consistency). This is the "fast and eventually consistent" profile -- ideal for use cases where stale reads are acceptable.
+
+### BigTable and HBase (PC/EC)
+During a partition, they refuse requests that can't be served consistently. During normal operation, they wait for replication to complete before confirming writes (consistency over latency). This is the "always correct, sometimes slow" profile -- ideal for use cases where data correctness is non-negotiable.
+
+### MongoDB (PA/EC -- default)
+An interesting hybrid. During a partition, MongoDB's asynchronous replication means writes acknowledged to the client might be lost if the primary fails, so it effectively chooses availability. But during normal operation, reads from the primary are consistent. This makes MongoDB PA/EC in its default configuration. However, when configured with majority read/write concerns, it behaves more like PC/EC.
+
+:::tip[Interview angle]
+PACELC is the answer when an interviewer asks "What about when there's no partition?" or "CAP only covers failure scenarios -- what about normal operation?" The key phrase: "CAP only describes partition behavior. PACELC extends it to cover the latency-consistency trade-off during normal operation, which affects every request, not just failures."
+:::

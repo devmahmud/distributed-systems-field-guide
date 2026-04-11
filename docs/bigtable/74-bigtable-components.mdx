@@ -3,32 +3,45 @@ title: 'Bigtable Components'
 sidebar_position: 74
 ---
 
-Let's explore the components that constitute BigTable.
-
-As described previously, a BigTable cluster consists of three major components:
-
-1.  A library component that is linked into every client
-2.  One master server
-3.  Many Tablet servers
+Who does what in a BigTable cluster? The system has a strict division of labor: one master handles metadata and coordination, while many Tablet servers handle all data reads and writes. Understanding this split -- and especially understanding that the master is **not** on the data path -- is key to understanding BigTable's scalability.
 
 ![BigTable architecture"](/img/74-1.png)
 
 _BigTable architecture_
 
+## Component overview
+
+| Component | Count | Responsibilities |
+|-----------|-------|-----------------|
+| **Client library** | One per client | Communicates with Tablet servers for data, master for metadata |
+| **Master server** | One per cluster | Tablet assignment, load balancing, GC, schema operations |
+| **Tablet servers** | Many (tens to thousands) | Serve reads/writes for assigned Tablets |
+
 ## BigTable master server
 
-There is only one master server in a BigTable cluster, and it is responsible for:
+The single master is responsible for:
 
-- Assigning Tablets to Tablet servers and ensuring effective load balancing
-- Monitoring the status of Tablet servers and managing the joining or failure of Tablet server
-- Garbage collection of the underlying files stored in GFS
-- Handling metadata operations such as table and column family creations
+- **Assigning Tablets** to Tablet servers and rebalancing load
+- **Monitoring** Tablet server health (via [Chubby](/docs/chubby/chubby-introduction) sessions)
+- **Garbage collecting** underlying files in [GFS](/docs/gfs/google-file-system-introduction)
+- **Handling metadata** operations (table and column family creation/deletion)
 
-Bigtable master is not involved in the core task of mapping tablets onto the underlying files in GFS (Tablet servers handle this). This means that Bigtable clients do not have to communicate with the master at all. This design decision significantly reduces the load on the master and the possibility of the master becoming a bottleneck.
+Critically, the master does **not** participate in data reads or writes. Clients communicate directly with Tablet servers for all data operations. This design follows the [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) pattern -- the leader (master) coordinates, but followers (Tablet servers) serve data independently.
+
+:::tip[Interview angle]
+"Isn't a single master a bottleneck?" is a common interviewer challenge. The answer: no, because the master only handles **metadata** -- Tablet assignment, schema changes, and health monitoring. All data flows directly between clients and Tablet servers. The master's workload is proportional to the number of Tablets (metadata), not the volume of reads/writes (data). This is the same principle behind HDFS's NameNode and GFS's master.
+:::
 
 ## Tablet servers
 
-- Each Tablet server is assigned ownership of a number of Tablets (typically 10–1,000 Tablets per server) by the master.
-- Each Tablet server serves read and write requests of the data of the Tablets it is assigned. The client communicates directly with the Tablet servers for reads/writes.
-- Tablet servers can be added or removed dynamically from a cluster to accommodate changes in the workloads.
-- Tablet creation, deletion, or merging is initiated by the master server, while Tablet partition is handled by Tablet servers who notify the master.
+| Property | Detail |
+|----------|--------|
+| **Tablets per server** | Typically 10--1,000 |
+| **Scaling** | Servers can be added or removed dynamically |
+| **Data path** | Clients communicate directly with Tablet servers for reads/writes |
+| **Tablet splitting** | Tablet servers split Tablets that grow too large and notify the master |
+| **Tablet creation/deletion** | Initiated by the master |
+
+:::warning
+Tablet servers handle splitting, but the master initiates merging and deletion. If a Tablet server splits a Tablet, it notifies the master after the fact. This asymmetry exists because splitting is a local decision (the Tablet is too big), while merging requires a global view of the key space.
+:::

@@ -3,33 +3,59 @@ title: 'Database'
 sidebar_position: 42
 ---
 
-Let's learn how Chubby uses a database for storage.
+Where does Chubby actually store its data? The answer changed over time -- and the migration story reveals important lessons about dependency management in distributed systems.
 
-Initially, Chubby used a replicated version of [Berkeley DB](https://www.usenix.org/legacy/event/usenix99/full_papers/olson/olson.pdf) to store its data. Later, the Chubby team felt that using Berkeley DB exposes Chubby to more risks, so they decided to write a simplified custom database with the following characteristics:
+## Evolution of Chubby's storage
 
-- Simple key/value database using write-ahead logging and snapshotting.
-- Atomic operations only and no general transaction support.
-- Database log is distributed among replicas using Paxos.
+Chubby initially used a replicated version of [Berkeley DB](https://www.usenix.org/legacy/event/usenix99/full_papers/olson/olson.pdf). The Chubby team eventually replaced it with a custom-built database, citing the risk of depending on a third-party storage engine for such a critical service.
 
-## Backup
+| Property | Berkeley DB (original) | Custom DB (replacement) |
+|----------|----------------------|------------------------|
+| **Data model** | B-tree based | Simple key/value store |
+| **Transaction support** | Full ACID transactions | Atomic operations only (no general transactions) |
+| **Replication** | Berkeley DB's built-in replication | Database log distributed via **Paxos** |
+| **Durability** | Write-ahead logging | [Write-ahead logging](/docs/system-design-patterns/86-5-write-ahead-log) + snapshotting |
+| **Maintenance risk** | External dependency | Fully controlled by the Chubby team |
 
-For recovery in case of failure, all database transactions are stored in a transaction log (a write-ahead log). As this transaction log can become very large over time, every few hours, the master of each Chubby cell writes a snapshot of its database to a GFS server in a different building. The use of a separate building ensures both that the backup will survive building damage, and that the backups introduce no cyclic dependencies in the system; a GFS cell in the same building potentially might rely on the Chubby cell for electing its master.
+:::tip[Interview angle]
+Chubby's migration from Berkeley DB to a custom store illustrates a recurring theme: critical infrastructure eventually needs to own its dependencies. The same reasoning drove Google to build Colossus (replacing GFS's single-master design) and Spanner (replacing ad-hoc sharding). When interviewing, mention this trade-off: external dependencies reduce initial effort but create long-term risk for foundational services.
+:::
 
-- Once a snapshot is taken, the previous transaction log is deleted. Therefore, at any time, the complete state of the system is determined by the last snapshot together with the set of transactions from the transaction log.
-- Backup databases are used for disaster recovery and to initialize the database of a newly replaced replica without placing a load on other replicas.
+## Backup strategy
+
+Chubby uses a [Write-ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) (WAL) for durability. Every database transaction is recorded in the log before being applied. To prevent unbounded log growth:
+
+- Every few hours, the master writes a **snapshot** of its database to a [GFS](/docs/gfs/google-file-system-introduction) server **in a different building**.
+- After a successful snapshot, the previous transaction log is deleted.
+- At any point, the complete system state = **last snapshot + subsequent transaction log entries**.
+
+| Backup concern | How Chubby addresses it |
+|----------------|------------------------|
+| **Building-level failures** | Snapshots stored in a separate building |
+| **Cyclic dependencies** | GFS cell in the *same* building might depend on *this* Chubby cell for master election -- so backups go to a different building's GFS |
+| **Replica initialization** | New replicas bootstrap from backup snapshots instead of loading from other replicas |
+| **Disaster recovery** | Backups enable full state reconstruction from scratch |
+
+:::warning
+The cyclic dependency concern is subtle but critical. Chubby elects leaders for [GFS](/docs/gfs/google-file-system-introduction) and [BigTable](/docs/bigtable/bigtable-introduction). If Chubby backed up to a GFS cell that depended on the same Chubby cell, a failure could create a deadlock where neither system can recover. Always map your dependency graph when designing backup strategies.
+:::
 
 ## Mirroring
 
-Mirroring is a technique that allows a system to automatically maintain multiple copies.
+Chubby supports **automatic file mirroring** across cells -- copying collections of files from one cell to another.
 
-- Chubby allows a collection of files to be mirrored from one cell to another.
-- Mirroring is commonly used to copy configuration files to various computing clusters distributed around the world.
-- Mirroring is fast because the files are small.
-- Event mechanism informs immediately if a file is added, deleted, or modified.
-- Usually, changes are reflected in dozens of mirrors worldwide under a second.
-- Unreachable mirror remains unchanged until connectivity is restored. Updated files are then identified by comparing their checksums.
-- A special "global" cell subtree `/ls/global/master` that is mirrored to the subtree `/ls/cell/replica` in every other Chubby cell.
-- Global cell is special because its replicas are located in widely separated parts of the world. Global cell is used for:
-  - Chubby's own access control lists (ACLs).
-  - Various files in which Chubby cells and other systems advertise their presence to monitoring services.
-  - Pointers to allow clients to locate large data sets such as Bigtable cells, and many configuration files for other systems.
+| Mirroring property | Detail |
+|-------------------|--------|
+| **Speed** | Changes reflected in dozens of mirrors worldwide in under a second (files are small) |
+| **Trigger** | Event mechanism notifies mirrors immediately on file add/delete/modify |
+| **Network partitions** | Unreachable mirrors remain unchanged; on reconnection, [checksums](/docs/system-design-patterns/95-14-checksum) identify stale files |
+| **Primary use case** | Distributing configuration files to computing clusters worldwide |
+
+### Global cell
+
+A special **global cell** has replicas distributed across widely separated geographic locations. It mirrors a subtree (`/ls/global/master`) to every other Chubby cell (`/ls/cell/replica`).
+
+The global cell stores:
+- Chubby's own ACLs
+- Files where Chubby cells and other systems advertise their presence to monitoring services
+- Pointers to large data sets (e.g., [BigTable](/docs/bigtable/bigtable-introduction) cells) and configuration files for other systems

@@ -1,63 +1,57 @@
 ---
-title: 'Anatomy of Cassandras Write Operation'
+title: "Anatomy of Cassandra's Write Operation"
 sidebar_position: 17
 ---
 
-Let’s dig deeper into the components involved in Cassandra’s write path.
+Cassandra's write path is designed for **extreme write performance**. Every write is sequential I/O -- no seeks, no reads, no random access. Here's the complete path:
 
-Cassandra stores data both in memory and on disk to provide both high performance and durability. Every write includes a timestamp. Write path involves a lot of components, here is the summary of Cassandra's write path:
+1. Write to the **commit log** (on disk) -- durability
+2. Write to the **MemTable** (in memory) -- fast access
+3. Acknowledge to the client -- done!
+4. Later: flush MemTable to **SSTable** (on disk) -- permanent storage
+5. Later: **compaction** merges SSTables -- cleanup
 
-1.  Each write is appended to a **commit log**, which is stored on disk.
-2.  Then it is written to **MemTable** in memory.
-3.  Periodically, MemTables are flushed to **SSTables** on the disk.
-4.  Periodically, compaction runs to merge SSTables.
+## Step 1: Commit log
 
-Let's dig deeper into these parts.
+The first thing a node does with a write is append it to the **commit log** -- a [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) stored on disk. The write is not considered successful until it's in the commit log. This ensures that if the node crashes before the MemTable is flushed, the data can be recovered by replaying the log.
 
-## Commit log
-
-When a node receives a write request, it immediately writes the data to a commit log. The commit log is a
-
-**write-ahead log** and is stored on disk. It is used as a crash-recovery mechanism to support Cassandra's durability goals. A write will not be considered successful on the node until it's written to the commit log; this ensures that if a write operation does not make it to the in-memory store (_the MemTable, discussed in a moment_), it will still be possible to recover the data. If we shut down the node or it crashes unexpectedly, the commit log can ensure that data is not lost. That's because if the node restarts, the commit log gets replayed.
-
-:::info[write-ahead log]
-
-To guarantee durability and data integrity, each modification to the system is first written to an append-only log on the disk. This log is known as Write-Ahead Log (WAL) or transaction log or commit log.
-
-:::
+The commit log is append-only and sequential -- the fastest possible disk operation.
 
 ![Cassandra's write path](/img/17-01.png)
-
 _Cassandra's write path_
 
-## MemTable
+## Step 2: MemTable
 
-After it is written to the commit log, the data is written to a memory-resident data structure called the MemTable.
+After the commit log, data goes to the **MemTable** -- an in-memory, sorted data structure (one per table per node).
 
-- Each node has a MemTable in memory for each Cassandra table.
-- Each MemTable contains data for a specific Cassandra table, and it resembles that table in memory.
-- Each MemTable accrues writes and provides reads for data not yet flushed to disk.
-- Commit log stores all the writes in sequential order, with each new write appended to the end, whereas MemTable stores data in the sorted order of partition key and clustering columns.
-- After writing data to the Commit Log and MemTable, the node sends an acknowledgment to the coordinator that the data has been successfully written.
+| Property | Detail |
+|----------|--------|
+| Stored in | Memory |
+| Sorted by | Partition key + clustering columns |
+| Purpose | Fast reads for recently written data |
+| Lifetime | Until flushed to an SSTable |
+
+After writing to both the commit log and MemTable, the node acknowledges success to the coordinator.
 
 ![Storing data to commit log and MemTable](/img/17-02.png)
-
 _Storing data to commit log and MemTable_
 
-## SStable
+## Step 3: SSTable flush
 
-When the number of objects stored in the MemTable reaches a threshold, the contents of the MemTable are flushed to disk in a file called SSTable. At this point, a new MemTable is created to store subsequent data. This flushing is a non-blocking operation; multiple MemTables may exist for a single table, one current, and the rest waiting to be flushed. Each SStable contains data for a specific table.
+When the MemTable reaches a size threshold, it's flushed to disk as an **SSTable** (Sorted String Table -- a term borrowed from [BigTable](/docs/bigtable/bigtable-introduction)). At this point:
+- A new empty MemTable is created for subsequent writes
+- The corresponding commit log entries are removed (the data is now safely on disk in the SSTable)
+- The SSTable is **immutable** -- once written, it's never modified
 
-When the MemTable is flushed to SStables, corresponding entries in the Commit Log are removed.
+:::info[Why immutable SSTables?]
+Immutability is key to Cassandra's write performance. Since SSTables are never modified after creation, there's no need for locks, no risk of partial updates, and reads can happen without coordination. The cost: updates and deletes create new entries rather than modifying existing ones, which is handled by [compaction](/docs/cassandra/compaction) and [tombstones](/docs/cassandra/tombstones).
+:::
 
-**Why are they called 'SSTables'?** The term 'SSTables' is short for 'Sorted String Table' and first appeared in Google's Bigtable which is also a storage system. Cassandra borrowed this term even though it does not store data as strings on the disk.
-
-Once a MemTable is flushed to disk as an SSTable, it is immutable and cannot be changed by the application. If we are not allowed to update SSTables, how do we delete or update a column? In Cassandra, each delete or update is considered a new write operation. We will look into this in detail while discussing Tombstones.
-
-The current data state of a Cassandra table consists of its MemTables in memory and SSTables on the disk. Therefore, on reads, Cassandra will read both SSTables and MemTables to find data values, as the MemTable may contain values that have not yet been flushed to the disk. The MemTable works like a write-back cache that Cassandra looks up by key.
-
-**Generation number** is an index number that is incremented every time a new SSTable is created for a table and is used to uniquely identify SSTables. Here is the summary of Cassandra's write path:
+The current state of any Cassandra table is the **union** of its MemTable (in memory) and all its SSTables (on disk). Reads must check both.
 
 ![Anatomy of Cassandra's write path](/img/17-03.png)
-
 _Anatomy of Cassandra's write path_
+
+:::tip[Why writes are so fast]
+Every step in the write path is **sequential I/O**: commit log append → MemTable insert (memory, sorted) → SSTable flush (sequential write). No reads. No seeks. No random access. This is why Cassandra can achieve hundreds of thousands of writes per second per node.
+:::

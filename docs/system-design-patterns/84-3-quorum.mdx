@@ -3,46 +3,65 @@ title: '3 Quorum'
 sidebar_position: 84
 ---
 
-Let's learn about Quorum and its usage.
+You replicate data to 3 nodes for fault tolerance. A client writes a new value to Node A, but the write hasn't propagated to Nodes B and C yet. Another client reads from Node B and gets stale data. How do you guarantee that reads always see the latest write, without waiting for *every* replica to acknowledge?
 
 ## Background
 
-In Distributed Systems, data is replicated across multiple servers for fault tolerance and high availability. Once a system decides to maintain multiple copies of data, another problem arises: how to make sure that all replicas are consistent, i.e., if they all have the latest copy of the data and that all clients see the same view of the data?
+Replication creates copies of data for durability and availability. But it also creates a consistency problem: at any moment, different replicas may have different versions of the data. The question is: how many replicas need to participate in an operation before you can trust the result?
 
 ## Definition
 
-In a distributed environment, a quorum is the minimum number of servers on which a distributed operation needs to be performed successfully before declaring the operation's overall success.
+A **quorum** is the minimum number of nodes that must successfully complete a distributed operation (read or write) before the operation is considered successful. By requiring enough nodes to participate, you guarantee overlap between the nodes that stored a write and the nodes that serve a read.
 
-## Solution
+## The quorum formula
 
-Suppose a database is replicated on five machines. In that case, quorum refers to the minimum number of machines that perform the same action (commit or abort) for a given transaction in order to decide the final operation for that transaction. So, in a set of 5 machines, three machines form the majority quorum, and if they agree, we will commit that operation. Quorum enforces the consistency requirement needed for distributed operations.
+The magic formula is: **R + W > N**
 
-In systems with multiple replicas, there is a possibility that the user reads inconsistent data. For example, when there are three replicas, `R1`, `R2`, and `R3` in a cluster, and a user writes value `v1` to replica `R1`. Then another user reads from replica `R2` or `R3` which are still behind `R1` and thus will not have the value `v1`, so the second user will not get the consistent state of data.
+| Variable | Meaning |
+|----------|---------|
+| **N** | Total number of replicas |
+| **W** | Minimum nodes that must acknowledge a write |
+| **R** | Minimum nodes that must respond to a read |
 
-**What value should we choose for a quorum?** More than half of the number of nodes in the cluster: `N/2 + 1` where `N` is the total number of nodes in the cluster, for example:
+When R + W > N, there's *guaranteed overlap* -- at least one node in every read quorum has seen the latest write. This gives you **strong consistency**.
 
-- In a 5-node cluster, three nodes must be online to have a majority.
-- In a 4-node cluster, three nodes must be online to have a majority.
-- With 5-node, the system can afford two node failures, whereas, with 4-node, it can afford only one node failure. Because of this logic, it is recommended to always have an odd number of total nodes in the cluster.
+### Common configurations
 
-Quorum is achieved when nodes follow the below protocol: `R + W > N`, where:
+| Configuration | Behavior | Trade-off |
+|--------------|----------|-----------|
+| **N=3, W=2, R=2** | Strong consistency, balanced read/write performance | Most common default |
+| **N=3, W=3, R=1** | Writes are slow (must hit all nodes), reads are fast | Good for read-heavy workloads |
+| **N=3, W=1, R=3** | Writes are fast, reads are slow | Good for write-heavy workloads (but fragile -- one node failure blocks reads) |
+| **N=3, W=1, R=1** | Fast everything, **but no consistency guarantee** | Eventually consistent -- used when speed matters more than correctness |
 
-- `N` = nodes in the quorum group
-- `W` = minimum write nodes
-- `R` = minimum read nodes
+:::tip[The intuition]
+Think of it like a Venn diagram. W is the set of nodes you wrote to. R is the set of nodes you read from. If R + W > N, these two sets *must* overlap. The overlapping node guarantees your read sees the latest write.
+:::
 
-If a distributed system follows `R + W > N` rule, then every read will see at least one copy of the latest value written. For example, a common configuration could be (N=3, W=2, R=2) to ensure strong consistency. Here are a couple of other examples:
+## Strict quorum vs. sloppy quorum
 
-- (N=3, W=1, R=3): fast write, slow read, not very durable
-- (N=3, W=3, R=1): slow write, fast read, durable
+### Strict quorum
+Reads and writes *must* go to the designated replica nodes for each key. If not enough designated replicas are available, the operation fails. This gives strong consistency but reduces availability during failures.
 
-The following two things should be kept in mind before deciding read/write quorum:
+### Sloppy quorum
+If designated replicas are down, the system can write to *any* available node (not just the key's replicas). This keeps writes succeeding even during failures but sacrifices consistency -- the write might end up on a node that doesn't normally hold that key. The data is forwarded to the correct node later via [hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff).
 
-- R=1 and W=N ⇒ full replication (write-all, read-one): undesirable when servers can be unavailable because writes are not guaranteed to complete.
-- Best performance (throughput/availability) when `1 < r < w < n`, because reads are more frequent than writes in most applications
+:::tip[Interview angle]
+Always clarify: "Are we talking about strict quorum or sloppy quorum?" Strict quorum gives you the R + W > N consistency guarantee. Sloppy quorum keeps the system available during failures but breaks that guarantee. Dynamo famously uses sloppy quorum -- it prefers to always accept writes, even at the cost of temporary inconsistency.
+:::
 
 ## Examples
 
-- For leader election, **Chubby** uses Paxos, which use quorum to ensure strong consistency.
-- As stated above, quorum is also used to ensure that at least one node receives the update in case of failures. For instance, in **Cassandra**, to ensure data consistency, each write request can be configured to be successful only if the data has been written to at least a quorum (or majority) of replica nodes.
-- **Dynamo** replicates writes to a **sloppy quorum** of other nodes in the system, instead of a strict majority quorum like Paxos. All read/write operations are performed on the first healthy nodes from the preference list, which may not always be the first nodes encountered while walking the consistent hashing ring.
+### Cassandra
+[Cassandra](/docs/cassandra/cassandra-introduction) makes quorum a first-class API concept. Every read and write specifies a **consistency level**:
+- `ONE` -- only one replica must respond (fast, eventually consistent)
+- `QUORUM` -- majority must respond (strong consistency with R + W > N)
+- `ALL` -- every replica must respond (strongest consistency, lowest availability)
+
+This per-query tuning is one of Cassandra's most powerful features.
+
+### Dynamo
+[Dynamo](/docs/dynamo/dynamo-introduction) uses a **sloppy quorum**. Writes go to the first W healthy nodes from the preference list (which may include nodes not normally responsible for that key). This means Dynamo always accepts writes, even during failures -- but the R + W > N guarantee doesn't strictly hold.
+
+### Chubby
+[Chubby](/docs/chubby/chubby-introduction) uses Paxos, which requires a **majority quorum** for all writes. In a typical 5-node Chubby cell, writes need acknowledgment from at least 3 nodes. This gives Chubby its strong consistency guarantee.

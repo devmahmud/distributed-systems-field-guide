@@ -3,94 +3,69 @@ title: 'High-level Architecture'
 sidebar_position: 13
 ---
 
-This lesson gives a brief overview of Cassandra’s architecture.
+Before diving into Cassandra's internals, let's establish the vocabulary and understand how the pieces fit together.
 
-## Cassandra common terms
+## Cassandra's data hierarchy
 
-Before digging deep into Cassandra's architecture, let's first go through some of its common terms:
+| Term | What it is | Analogy |
+|------|-----------|---------|
+| **Column** | A key-value pair -- the most basic unit of data | A cell in a spreadsheet |
+| **Row** | A container for columns, identified by a primary key | A row in a spreadsheet (but columns can vary per row) |
+| **Table** | A container of rows | A spreadsheet |
+| **Keyspace** | A container of tables that spans the cluster | A database in RDBMS |
+| **Cluster** | The full set of nodes | The entire deployment |
+| **Node** | One machine running Cassandra | One server |
 
-**Column:** A column is a key-value pair and is the most basic unit of data structure.
-
-- **Column key:** Uniquely identifies a column in a row.
-- **Column value:** Stores one value or a collection of values.
-
-**Row:** A row is a container for columns referenced by primary key. Cassandra does not store a column that has a null value; this saves a lot of space.
+**Key difference from relational databases:** Cassandra doesn't store null values. If a row doesn't have a particular column, that column simply doesn't exist for that row. This sparse storage model saves significant space with wide, variable-schema data.
 
 ![Components of a Cassandra row](/img/13-01.png)
-
 _Components of a Cassandra row_
 
-**Table:** A table is a container of rows.
-
-**Keyspace:** Keyspace is a container for tables that span over one or more Cassandra nodes.
-
-**Cluster:** Container of Keyspaces is called a cluster.
-
-**Node:** Node refers to a computer system running an instance of Cassandra. A node can be a physical host, a machine instance in the cloud, or even a **Docker Container**.
-
-:::info[Docker Container]
-
-Containers allow a developer to package up an application with all of the parts it needs, such as libraries, runtime, system tools, and other dependencies, and deploy it as one package. A container can be considered as a standardized unit of software that allows developers to isolate their app from its environment.
-
+:::warning[NoSQL constraints]
+Cassandra has no joins, no foreign keys, and you can only filter on primary key columns in WHERE clauses (without secondary indexes). You model your tables around your query patterns, not around entity relationships.
 :::
 
-**NoSQL:** Cassandra is a NoSQL database which means we cannot have `joins` between tables, there are no `foreign keys`, and while querying, we cannot add any column in the `where` clause other than the primary key. These constraints should be kept in mind before deciding to use Cassandra.
+## Data partitioning: the ring
 
-## High-level architecture
+Like [Dynamo](/docs/dynamo/data-partitioning), Cassandra uses [consistent hashing](/docs/system-design-patterns/83-2-consistent-hashing) to distribute data across nodes. All the consistent hashing and vnode concepts from Dynamo apply here identically.
 
-### Data partitioning
+The interesting Cassandra-specific detail is how the **primary key** drives partitioning:
 
-Cassandra uses **consistent hashing** for data partitioning. Please take a look at [Dynamo's data partitioning](/docs/dynamo/data-partitioning); all consistent hashing details described in it apply to Cassandra too.
-
-Let's look into mechanisms that Cassandra applies to uniquely identify rows.
-
-### Cassandra keys
-
-The **Primary key** uniquely identifies each row of a table. In Cassandra primary key has two parts:
+### Primary key = partition key + clustering key
 
 ![Parts of a primary key](/img/13-02.png)
-
 _Parts of a primary key_
 
-The partition key decides which node stores the data, and the clustering key decides how the data is stored within a node. Let's take the example of a table with PRIMARY KEY (`city_id`, `employee_id`). This primary key has two parts represented by the two columns:
+Consider a table with `PRIMARY KEY (city_id, employee_id)`:
 
-1.  `city_id` is the partition key. This means that the data will be partitioned by the `city_id` field, that is, all rows with the same `city_id` will reside on the same node.
-2.  `employee_id` is the clustering key. This means that within each node, the data is stored in sorted order according to the `employee_id` column.
-
-### Clustering keys
-
-As described above, clustering keys define how the data is stored within a node. We can have multiple clustering keys; all columns listed after the partition key are called clustering columns. Clustering columns specify the order that the data is arranged on a node.
+| Component | Column | Purpose |
+|-----------|--------|---------|
+| **Partition key** | `city_id` | Determines **which node** stores the data. All rows with the same `city_id` live on the same node. |
+| **Clustering key** | `employee_id` | Determines **sort order within the node**. Within each partition, rows are sorted by `employee_id`. |
 
 ![Clustering key](/img/13-03.png)
-
 _Clustering key_
 
-### Partitioner
-
-Partitioner is the component responsible for determining how data is distributed on the Consistent Hash ring. When Cassandra inserts some data into a cluster, the partitioner performs the first step, which is to apply a hashing algorithm to the partition key. The output of this hashing algorithm determines within which range the data lies and hence, on which node the data will be stored.
-
-![Distributing data on the Consistent Hashing ring](/img/13-04.png)
-
-_Distributing data on the Consistent Hashing ring_
-
-By default, Cassandra uses the
-
-**Murmur3** hashing function. Murmur3 will always produce the same hash for a given partition key. This means that we can always find the node where a specific row is stored. Cassandra does allow custom hashing functions, however, once a cluster is initialized with a particular partitioner, it cannot be changed later. In Cassandra's default configuration, a token is a 64-bit integer. This gives a possible range for tokens from $-2^{63}$ to $2^{63} - 1$.
-
-:::info[Murmur3]
-
-Murmur3 is a well-known hash function and like other hash functions, it maps variable-length data sets, called keys, to smaller data sets of a fixed length. &quot;murmur&quot; comes from multiply ('mu'), rotate('r'), multiply('mu'), rotate('r') to reflect its inner algorithmic details.
-
+:::tip[Interview insight]
+The partition key is the most critical modeling decision in Cassandra. A bad partition key leads to hotspots (one node gets all the traffic) or partitions that grow unboundedly. A good partition key distributes data evenly and keeps related queries hitting a single partition.
 :::
 
-All Cassandra nodes learn about the token assignments of other nodes through gossip (discussed later). This means any node can handle a request for any other node's range. The node receiving the request is called the **coordinator**, and any node can act in this role. If a key does not belong to the coordinator's range, it forwards the request to the replicas responsible for that range.
+### The partitioner
+
+The partitioner hashes the partition key to determine placement on the ring. Cassandra uses **Murmur3** by default (a fast, well-distributed hash function), producing a 64-bit token in the range $-2^{63}$ to $2^{63} - 1$.
+
+![Distributing data on the Consistent Hashing ring](/img/13-04.png)
+_Distributing data on the Consistent Hashing ring_
+
+:::info[Murmur3]
+Murmur3 is a non-cryptographic hash function optimized for speed and distribution quality. The name comes from its internal operations: multiply-rotate, multiply-rotate. Once a cluster is initialized with a partitioner, it cannot be changed.
+:::
 
 ### Coordinator node
 
-A client may connect to any node in the cluster to initiate a read or write query. This node is known as the coordinator node. The coordinator identifies the nodes responsible for the data that is being written or read and forwards the queries to them.
-
-As of now, we discussed the core concepts of Cassandra. Let's dig deeper into some of its advanced distributed concepts.
+A client can connect to **any** Cassandra node. The contacted node becomes the **coordinator** for that request. Because every node knows the full ring topology (via [gossip](/docs/system-design-patterns/91-10-gossip-protocol)), any node can determine which nodes own a particular key and forward the request accordingly.
 
 ![Client connecting to the coordinator node](/img/13-05.png)
-
 _Client connecting to the coordinator node_
+
+This is identical to [Dynamo's](/docs/dynamo/dynamo-introduction) approach -- no central routing. Any node can coordinate any request.

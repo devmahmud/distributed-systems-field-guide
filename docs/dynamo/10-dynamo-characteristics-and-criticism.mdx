@@ -3,49 +3,66 @@ title: 'Dynamo Characteristics and Criticism'
 sidebar_position: 10
 ---
 
-Let's explore the characteristics and the criticism of Dynamo's architecture.
+## What each Dynamo node does
 
-## Responsibilities of a Dynamo's node
+Because Dynamo is completely decentralized (unlike [GFS](/docs/gfs/google-file-system-introduction) or [BigTable](/docs/bigtable/bigtable-introduction)), every node serves three functions simultaneously:
 
-Because Dynamo is completely decentralized and does not rely on a central/leader server (_unlike GFS, for example)_, each node serves three functions:
+| Function | How it works |
+|----------|-------------|
+| **Request coordination** | Any node can act as coordinator for any key -- it manages `get()`/`put()` operations, forwards to appropriate replicas, or serves directly if it owns the key |
+| **Membership & failure detection** | Every node tracks the ring topology and other nodes' health via [gossip protocol](/docs/system-design-patterns/91-10-gossip-protocol) |
+| **Local storage** | Each node stores its assigned key ranges using a pluggable storage engine |
 
-1.  **Managing `get()` and `put()` requests:** A node may act as a coordinator and manage all operations for a particular key or may forward the request to the appropriate node.
-2.  **Keeping track of membership and detecting failures:** Every node uses gossip protocol to keep track of other nodes in the system and their associated hash ranges.
-3.  **Local persistent storage:** Each node is responsible for being either the primary or replica store for keys that hash to a specific range of values. These (key, value) pairs are stored within that node using various storage systems depending on application needs. A few examples of such storage systems are:
-    - BerkeleyDB Transactional Data Store
-    - MySQL (for large objects)
-    - An in-memory buffer (for best performance) backed by persistent storage
+### Pluggable storage engines
 
-## Characteristics of Dynamo
+Dynamo doesn't mandate a specific storage backend. Different Amazon services choose based on their needs:
 
-Here are a few reasons behind Dynamo's popularity:
+| Engine | Best for |
+|--------|----------|
+| **BerkeleyDB Transactional Data Store** | General-purpose key-value storage with transactions |
+| **MySQL** | Large objects that benefit from relational indexing |
+| **In-memory buffer + persistent backing** | Maximum read performance (data served from RAM) |
 
-- **Distributed:** Dynamo can run on a large number of machines.
-- **Decentralized:** Dynamo is decentralized; there is no need for any central coordinator to oversee operations. All nodes are identical and can perform all functions of Dynamo.
-- **Scalable:** By adding more nodes to the cluster, Dynamo can easily be scaled horizontally. No manual intervention or rebalancing is required. Additionally, Dynamo achieves linear scalability and proven fault-tolerance on commodity hardware.
-- **Highly Available:** Dynamo is fault-tolerant, and the data remains available even if one or several nodes or data centers go down.
-- **Fault-tolerant and reliable:** Since data is replicated to multiple nodes, fault-tolerance is pretty high.
-- **Tunable consistency:** With Dynamo, applications can adjust the trade-off between availability and consistency of data, typically by configuring replication factor and consistency level settings.
-- **Durable:** Dynamo stores data permanently.
-- **Eventually Consistent:** Dynamo accepts the trade-off of strong consistency in favor of high availability.
+## Characteristics
 
-## Criticism on Dynamo
+| Property | What it means for you |
+|----------|----------------------|
+| **Distributed** | Runs on hundreds or thousands of machines -- no single machine limits |
+| **Decentralized** | No leader, no coordinator, no single point of failure. Every node is identical. |
+| **Linearly scalable** | Add a node → get proportional capacity. No rebalancing headaches. |
+| **Highly available** | One node goes down, others cover for it. Multiple data centers go down, the system keeps serving. |
+| **Fault-tolerant** | Data replicated to N nodes. Can survive simultaneous failures up to N-1 replicas per key. |
+| **Tunable consistency** | Applications control the R/W/N parameters per-request. Strong consistency possible but not default. |
+| **Durable** | Data persisted to disk on multiple nodes. |
+| **Eventually consistent** | Default behavior -- writes propagate asynchronously, reads may temporarily see stale data. |
 
-The following list contains criticism on Dynamo's design:
+## Criticism
 
-- Each Dynamo node contains the entire Dynamo routing table. This is likely to affect the scalability of the system as this routing table will grow larger and larger as nodes are added to the system.
-- Dynamo seems to imply that it strives for symmetry, where every node in the system has the same set of roles and responsibilities, but later, it specifies some nodes as seeds. Seeds are special nodes that are externally discoverable. These are used to help prevent logical partitions in the Dynamo ring. This seems like it may violate Dynamo's symmetry principle.
-- Although security was not a concern as Dynamo was built for internal use only, **DHTs can be susceptible to several different types of attacks**. While Amazon can assume a trusted environment, sometimes a buggy software can act in a manner quite similar to a malicious actor.
-- Dynamo's design can be described as a "**leaky abstraction**," where client applications are often asked to manage inconsistency, and the user experience is not 100% seamless. For example, inconsistencies in the shopping cart items may lead users to think that the website is buggy or unreliable.
+No system is perfect. Dynamo's design has real limitations that are worth understanding:
 
-## Datastores developed on the principles of Dynamo
+### Full routing table on every node
+Every node stores the **entire ring topology** -- every node, every token, every range. As the cluster grows to thousands of nodes, this metadata gets expensive to maintain and gossip. This is a scalability ceiling that centralized systems (with a dedicated metadata server) don't face.
 
-Dynamo is not open-source and was built for services running within Amazon. Two of the most famous datastores built on the principles of Dynamo are [Riak](https://riak.com/) and [Cassandra](https://cassandra.apache.org/). Riak is a distributed NoSQL key-value data store that is highly available, scalable, fault-tolerant, and easy to operate. Cassandra is a distributed, decentralized, scalable, and highly available NoSQL wide-column database. Here is how they adopted different algorithms offered by Dynamo:
+### Seeds compromise symmetry
+Despite claiming "every node is equal," Dynamo uses **seed nodes** for bootstrapping -- externally discoverable nodes that prevent logical partitions. This is a form of asymmetry in an otherwise symmetric design.
 
-| Technique                             | Apache Cassandra    | Riak |
-| ------------------------------------- | ------------------- | ---- |
-| Consistent hashing with virtual nodes | ✔                   | ✔    |
-| Hinted handoff                        | ✔                   | ✔    |
-| Anti-entropy with Merkle trees        | ✔ (manual repair)   | ✔    |
-| Vector clocks                         | ✘ (last-write-wins) | ✔    |
-| Gossip-based protocol                 | ✔                   | ✔    |
+### Leaky abstraction
+Clients must sometimes resolve conflicts themselves (merging shopping cart versions, for example). The abstraction "just put and get data" leaks when concurrent writes create conflicting versions that Dynamo can't automatically reconcile. This can make the user experience feel buggy if not handled carefully.
+
+### No security model
+Dynamo was built for Amazon's **trusted internal network**. There's no authentication, authorization, or encryption. In an untrusted environment, a buggy or compromised node could act like a malicious actor -- and DHTs are particularly susceptible to certain attacks (Sybil attacks, routing table poisoning).
+
+## Systems built on Dynamo's principles
+
+Dynamo is internal to Amazon, but its ideas spread widely:
+
+| System | What it took from Dynamo | What it changed |
+|--------|-------------------------|-----------------|
+| [Cassandra](https://cassandra.apache.org/) | Consistent hashing, gossip, hinted handoff, vnodes | Dropped vector clocks (uses LWW), added BigTable-style data model |
+| [Riak](https://riak.com/) | Nearly everything -- the most faithful Dynamo clone | Added CRDTs for automatic conflict resolution |
+| [Voldemort](http://www.project-voldemort.com/voldemort/) | Key-value model, consistent hashing, quorum | LinkedIn's internal use case |
+| [DynamoDB](https://aws.amazon.com/dynamodb/) | Inspired by Dynamo's ideas | Completely different implementation -- managed service with strong consistency option |
+
+:::tip[Interview angle]
+When discussing Dynamo's limitations, show that you understand the trade-offs are intentional. Full routing tables are the price of decentralization. Leaky abstractions are the price of eventual consistency. No security is a conscious scope limitation. Every design decision has a cost -- the question is whether the benefit justifies it for your use case.
+:::

@@ -3,32 +3,54 @@ title: 'Locks Sequencers and Lock-delays'
 sidebar_position: 38
 ---
 
-Let's explore how Chubby implements Locks and Sequencers.
+A distributed lock by itself is not enough. What happens when a lock holder crashes, the lock is reassigned, but the old holder's in-flight messages still arrive at downstream servers? This is the **stale leader** (or "zombie leader") problem, and Chubby solves it with two mechanisms: **sequencers** and **lock-delay**.
 
-## Locks
+## Lock modes
 
-Each chubby node can act as a reader-writer lock in one of the following two ways:
+Each Chubby node can act as a reader-writer lock in one of two modes:
 
-- **Exclusive**: One client may hold the lock in exclusive (write) mode.
-- **Shared**: Any number of clients may hold the lock in shared (reader) mode.
+| Mode | Behavior |
+|------|----------|
+| **Exclusive (write)** | Exactly one client holds the lock |
+| **Shared (read)** | Any number of clients hold the lock simultaneously |
 
-## Sequencer
+## Sequencers
 
-With distributed systems, receiving messages out of order is a problem; Chubby uses sequence numbers to solve this problem. After acquiring a lock on a file, a client can immediately request a 'Sequencer,' which is an opaque byte string describing the state of the lock:
+After acquiring a lock, a client can request a **sequencer** -- an opaque byte string that captures the lock's state:
 
-> **Sequencer = Name of the lock + Lock mode (_exclusive or shared_) + Lock generation number**
+> **Sequencer = Lock name + Lock mode (exclusive or shared) + Lock generation number**
 
-An application's master server can generate a sequencer and send it with any internal order to other servers. Application servers that receive orders from a primary can check with Chubby if the sequencer is still good and does not belong to a stale primary (to handle the 'Brain split' scenario).
+The workflow:
+
+1. Application master acquires a Chubby lock and obtains a sequencer.
+2. Master attaches the sequencer to every command it sends to worker servers.
+3. Workers validate the sequencer with Chubby before executing the command.
+4. If the sequencer belongs to a stale master (lock generation is outdated), Chubby rejects it.
+
+This is the same concept as [Fencing tokens](/docs/system-design-patterns/94-13-fencing) -- a monotonically increasing token that lets downstream services reject commands from superseded leaders.
 
 ![Application master generating a sequencer and passing it to worker servers](/img/38-01.png)
 
 _Application master generating a sequencer and passing it to worker servers_
 
+:::tip[Interview angle]
+When discussing leader election in interviews, always mention fencing. "What if the old leader doesn't know it's been replaced?" is a classic follow-up. The answer: every command carries a sequencer (fencing token). Downstream services check the token and reject stale commands. Reference Chubby's sequencer or ZooKeeper's zxid as concrete examples.
+:::
+
 ## Lock-delay
 
-For file servers that do not support sequencers, Chubby provides a lock-delay period to protect against message delays and server restarts.
+Not all servers support sequencer validation. For these legacy systems, Chubby provides **lock-delay**: a grace period during which a freed lock cannot be re-acquired by a different client.
 
-If a client releases a lock in the normal way, it is immediately available for other clients to claim, as one would expect. However, if a lock becomes free because the holder has failed or become inaccessible, the lock server will prevent other clients from claiming the lock for a period called the lock-delay.
+| Scenario | Behavior |
+|----------|----------|
+| **Normal release** | Lock is immediately available to other clients |
+| **Holder fails or becomes unreachable** | Lock server prevents others from claiming the lock for the **lock-delay period** |
 
-- Clients may specify any lock-delay up to some bound, defaults to one minute. This limit prevents a faulty client from making a lock (and thus some resource) unavailable for an arbitrarily long time.
-- While imperfect, the lock-delay protects unmodified servers and clients from everyday problems caused by message delays and restarts.
+Key details:
+- Clients can specify any lock-delay up to an upper bound (default: **one minute**).
+- The upper bound prevents a faulty client from making a resource unavailable indefinitely.
+- Lock-delay is imperfect -- it relies on timing assumptions rather than logical ordering -- but it protects unmodified servers from everyday problems caused by message delays and restarts.
+
+:::warning
+Lock-delay is a **best-effort** safeguard. It handles common cases (message reordering, slow restarts) but cannot prevent all [split-brain](/docs/system-design-patterns/93-12-split-brain) scenarios. If your system can support sequencer validation, always prefer sequencers over lock-delay. In interview answers, present sequencers as the primary solution and lock-delay as the fallback for legacy integration.
+:::

@@ -3,26 +3,54 @@ title: '7 High-Water Mark'
 sidebar_position: 88
 ---
 
-Distributed systems keep multiple copies of data for fault tolerance and higher availability. To achieve strong consistency, one of the options is to use a leader-follower setup, where the leader is responsible for entertaining all the writes, and the followers replicate data from the leader.
+A leader accepts a write and logs it. It sends the write to 3 followers. Two confirm, but the third is slow. Then the leader crashes. The new leader (promoted from a follower) might not have the latest entries. Clients who read those entries from the old leader now get "data not found" from the new one.
 
-Each transaction on the leader is committed to a write-ahead log (WAL), so that the leader can recover from crashes or failures. A write request is considered successful as soon as it is committed to the WAL on the leader. The replication can happen asynchronously; either the leader can push the mutation to the followers, or the follower can pull it from the leader. In case the leader crashes and cannot recover, one of the followers will be elected as the new leader. Now, this new leader can be a bit behind the old leader, as there might be some transactions that have not been completely propagated before the old leader crashed. We do have these transactions in the WAL on the old leader, but those log entries cannot be recovered until the old leader becomes alive again. So those transactions are considered lost. Under this scenario, the client can see some data inconsistencies, e.g., the last data that the client fetched from the old leader may not be available anymore. In such error scenarios, some followers can be missing entries in their logs, and some can have more entries than others. So, it becomes important for the leader and followers to know what part of the log is safe to be exposed to the clients.
+How do you prevent clients from seeing data that might disappear if the leader fails?
+
+## Background
+
+In a [leader-follower](/docs/system-design-patterns/85-4-leader-and-follower) setup, the leader writes to its [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log) and replicates entries to followers. But replication is asynchronous -- followers may lag behind the leader. If the leader crashes, some recent entries might only exist on the leader and are lost.
+
+This creates a dangerous situation: a client reads the latest entry from the leader, the leader crashes, a new leader takes over without that entry, and the client's next read returns different (older) data. This is called a **non-repeatable read** -- the same query returns different results depending on when you ask.
+
+:::info[Non-repeatable read]
+A non-repeatable read occurs when a client reads the same data twice and gets different results. In a replicated system, this happens when the client reads uncommitted data from a leader that subsequently fails.
+:::
 
 ## Definition
 
-Keep track of the last log entry on the leader, which has been successfully replicated to a quorum of followers. The index of this entry in the log is known as the High-Water Mark index. The leader exposes data only up to the high-water mark index.
+The **high-water mark** is the index of the most recent log entry that has been successfully replicated to a **quorum** of followers. Data is only exposed to clients up to this point. Anything beyond the high-water mark is "uncommitted" and invisible to clients.
 
-## Solution
+## How it works
 
-For each data mutation, the leader first appends it to WAL and then sends it to all the followers. Upon receiving the request, the followers append it to their respective WAL and then send an acknowledgment to the leader. The leader keeps track of the indexes of the entries that have been successfully replicated on each follower. **The high-water mark index refers to the highest index that has been replicated across a quorum of followers.** The leader can propagate the high-water mark index to all followers as part of the regular Heartbeat message. The leader and followers ensure that the client can read data only up to the high-water mark index. This guarantees that even if the current leader fails and another leader is elected, the client will not see any data inconsistencies.
+1. Leader appends an entry to its WAL (index = 10)
+2. Leader sends the entry to all followers
+3. Followers append to their WALs and acknowledge
+4. When a **quorum** of followers confirms entry 10, the leader advances the high-water mark to 10
+5. The leader shares the high-water mark with followers via [heartbeat](/docs/system-design-patterns/90-9-heartbeat) messages
+6. **Clients can only read up to the high-water mark** (index 10)
+
+If the leader crashes and a new leader is elected, the new leader is guaranteed to have at least all entries up to the high-water mark (because a quorum had confirmed them). Data beyond the high-water mark may be lost -- but clients never saw it, so there's no inconsistency.
+
+| Without high-water mark | With high-water mark |
+|------------------------|---------------------|
+| Clients see the latest data the leader has | Clients only see data confirmed by a quorum |
+| Leader failure → data inconsistency (non-repeatable reads) | Leader failure → no data loss from the client's perspective |
+| Faster reads (no replication delay) | Slight read lag (waiting for quorum confirmation) |
+
+:::tip[The key insight]
+The high-water mark creates a contract: "Everything below this point is safe -- even if the leader crashes, it won't disappear." Everything above it is speculative and might be lost. By hiding speculative data from clients, the system guarantees that leader failover is invisible to the application.
+:::
 
 ## Examples
 
-**Kafka:** To deal with
+### Kafka
+This is Kafka's signature use of the pattern. Kafka brokers track the high-water mark as the largest offset that **all In-Sync Replicas (ISRs)** share. Consumers can only read messages up to the high-water mark. This means:
+- Producers write to the leader, which replicates to ISRs
+- Once all ISRs confirm, the high-water mark advances
+- Consumers see messages only after they're committed across all ISRs
+- If the leader fails, the new leader (an ISR member) has all committed messages
 
-**non-repeatable reads** and ensure data consistency, Kafka brokers keep track of the high-water mark, which is the largest offset that all In-Sync-Replicas (ISRs) of a particular partition share. Consumers can see messages only until the high-water mark
-
-:::info[non-repeatable-reads]
-
-A non-repeatable read occurs when a subscriber reads the same message twice but gets a different record each time.
-
+:::tip[Interview angle]
+High-water mark comes up in any design that involves replication. The question to answer: "How do you prevent clients from reading data that might be lost during failover?" The answer: track how far replication has progressed (the high-water mark) and only expose data up to that point. This pattern is used in Kafka, Raft, and many other replicated systems.
 :::

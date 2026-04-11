@@ -3,34 +3,51 @@ title: 'System APIs'
 sidebar_position: 70
 ---
 
-BigTable provides APIs for two types of operations:
+What operations does BigTable expose to clients? The API is deliberately narrow -- no SQL, no joins, no multi-row transactions. This simplicity is a design choice that enables BigTable to scale to thousands of machines.
 
-- Metadata operations
-- Data operations
+BigTable provides two categories of operations: **metadata** and **data**.
 
 ## Metadata operations
 
-BigTable provides APIs for creating and deleting tables and column families. It also provides functions for changing cluster, table, and column family metadata, such as access control rights.
+Metadata operations manage the structure of the system:
+
+- Create and delete **tables**
+- Create and delete **column families**
+- Change cluster, table, and column family metadata (e.g., access control rights)
 
 ## Data operations
 
-Clients can insert, modify, or delete values in BigTable. Clients can also lookup values from individual rows or iterate over a subset of the data in a table.
+Data operations read and write cell values:
 
-- BigTable supports single-row transactions, which can be used to perform atomic read-modify-write sequences on data stored under a single row key.
-- Bigtable does not support transactions across row keys, but provides a client interface for batch writing across row keys.
-- BigTable allows cells to be used as integer counters.
-- A set of wrappers allow a BigTable to be used both as an input source and as an output target for [MapReduce](https://hadoop.apache.org/docs/r1.2.1/mapred_tutorial.html) jobs.
-- Clients can also write scripts in Sawzall (a language developed at Google) to instruct server-side data processing (transform, filter, aggregate) prior to the network fetch.
+| Operation | Description |
+|-----------|-------------|
+| **`Set()`** | Write cells in a row |
+| **`DeleteCells()`** | Delete specific cells in a row |
+| **`DeleteRow()`** | Delete all cells in a row |
 
-Here are APIs for write operations:
+### Read operations
 
-- **`Set()`**: write cells in a row
-- **`DeleteCells()`**: delete cells in a row
-- **`DeleteRow()`**: delete all cells in a row
+- Each row read is **atomic**.
+- Reads can target a single row, a range of rows, or all rows.
+- Results can be restricted to specific column families or individual columns.
 
-A read or scan operation can read arbitrary cells in a BigTable:
+### Transactions and batch operations
 
-- Each row read operation is atomic.
-- Can ask for data from just one row, all rows, etc.
-- Can restrict returned rows to a particular range.
-- Can ask for all columns, just certain columns families, or specific columns.
+| Capability | Scope |
+|------------|-------|
+| **Single-row transactions** | Atomic read-modify-write on one row key |
+| **Cross-row batch writes** | Batch interface (no transactional guarantee) |
+| **Integer counters** | Cells can be used as atomic counters |
+
+:::warning
+BigTable does **not** support multi-row transactions. If your design requires atomicity across multiple rows, BigTable is the wrong tool. Google later built Spanner to fill this gap.
+:::
+
+### Integration points
+
+- BigTable can serve as both an **input source** and **output target** for [MapReduce](https://hadoop.apache.org/docs/r1.2.1/mapred_tutorial.html) jobs.
+- Clients can write **Sawzall** scripts for server-side data processing (transform, filter, aggregate) before network transfer -- reducing data movement.
+
+:::tip[Interview angle]
+The "no multi-row transactions" constraint is a favorite interview topic. It forces you to think about **row key design** -- if data that must be updated atomically lives in different rows, your schema is wrong. This is why BigTable applications embed related data in a single row with multiple column families rather than normalizing across rows like a relational database.
+:::

@@ -3,42 +3,71 @@ title: 'Fault Tolerance High Availability and Data Integrity'
 sidebar_position: 54
 ---
 
-Let's learn how GFS implements fault tolerance, high availability, and data integrity.
+In a cluster of thousands of commodity machines, hardware failure is not an exception -- it is the steady state. Disks die, servers crash, network links flap. GFS's survival strategy rests on two simple pillars: **fast recovery** and **replication**.
 
 ## Fault tolerance
 
-To make the system fault-tolerant and available, GFS makes use of two simple strategies:
+### Master failure
 
-1.  **Fast recovery** in case of component failures.
-2.  **Replication** for high availability.
+The master is a single point of failure. GFS mitigates this with:
 
-Let's first see how GFS recovers from master or replica failure:
+1. **Operation log replication** -- all metadata changes are written to a [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log), replicated to multiple remote machines
+2. **Checkpointing** -- periodic snapshots of master state in a B-tree-like format for fast recovery
+3. **External monitoring** -- an infrastructure outside GFS detects master failure and redirects traffic to a backup
 
-- **On master failure**: The Master being a single point of failure, can make the entire system unavailable in a short time. To handle this, all operations applied on master are saved in an **operation log**. This log is checkpointed and replicated on multiple remote machines, so that on recovery, a master may load the checkpoint into memory, replay any subsequent operations from the operation log, and be available again in a short amount of time. GFS relies on an external monitoring infrastructure to detect the master failure and switch the traffic to the backup master server.
-  - **Shadow masters** are replicas of master and provide read-only access to the file system even when the primary is down. All shadow masters keep themselves updated by applying the same sequence of updates exactly as the primary master does by reading its operation log. Shadow masters may lag the primary slightly, but they enhance read availability for files that are not being actively changed or applications that do not mind getting slightly stale metadata. Since file contents are read from the ChunkServers, applications do not observe stale file contents.
-- **On primary replica failure**: If an active primary replica fails (or there is a network partition), the master detects this failure (as there will be no heartbeat), and waits for the current lease to expire (in case the primary replica is still serving traffic from clients directly), and then assigns the lease to a new node. When the old primary replica recovers, the master will detect it as ‘stale’ by checking the version number of the chunks. The master node will pick new nodes to replace the stale node and garbage-collect it before it can join the group again.
-- **On secondary replica failure**: If there is a replica failure, all client operations will start failing on it. When this happens, the client retries a few times; if all of the retries fail, it reports failure to the master. This can leave the secondary replica inconsistent because it misses some mutations. As described above, stale nodes will be replaced by new nodes picked by the master, and eventually garbage-collected.
+On recovery, the new master loads the checkpoint, replays the operation log, and polls ChunkServers for chunk locations via [HeartBeat](/docs/system-design-patterns/90-9-heartbeat) messages.
 
-> 📝 **Note:** Stale replicas might be exposed to clients. It depends on the application programmer to deal with these stale reads. GFS does not guarantee strong consistency on chunk reads.
+**Shadow masters** provide read-only access to the file system while the primary is down. They replicate the primary's state by reading its operation log, though they may lag slightly. Since file data comes from ChunkServers (not the master), clients reading through a shadow master get current data -- only metadata might be slightly stale.
 
-## High availability through Chunk replication
+:::tip[Interview angle]
+Shadow masters are **not** the same as a hot standby. They serve read-only metadata and may lag the primary. Compare this with HDFS, which uses a **standby NameNode** that can take over as primary via automatic failover. In an interview, distinguish between read-only replicas (shadows) and true failover replicas.
+:::
 
-As discussed earlier, each chunk is replicated on multiple ChunkServers on different racks. Users can specify different replication levels for different parts of the file namespace. The default is three. The master clones the existing replicas to keep each chunk fully replicated as ChunkServers go offline or when the master detects corrupted replicas through checksum verification.
+### Primary replica failure
 
-A chunk is lost irreversibly only if all its replicas are lost before GFS can react. Even in this case, the data becomes unavailable, not corrupted, which means applications receive clear errors rather than corrupt data.
+When an active primary replica fails:
 
-## Data integrity through checksum
+1. The master detects the failure (no [heartbeat](/docs/system-design-patterns/90-9-heartbeat))
+2. The master **waits for the current lease to expire** (the primary might still be serving clients directly despite the network partition)
+3. The master grants the lease to a new ChunkServer
+4. When the old primary recovers, the master detects its stale version number, replaces it with new replicas, and garbage-collects the stale data
 
-Checksumming is used by each ChunkServer to detect the corruption of stored data. The chunk is broken down into 64 KB blocks. Each has a corresponding 32-bit checksum. Like other metadata, checksums are kept in memory and stored persistently with logging, separate from user data.
+### Secondary replica failure
 
-1.  **For reads**, the ChunkServer verifies the checksum of data blocks that overlap the read range before returning any data to the requester, whether a client or another ChunkServer. Therefore, ChunkServers will not propagate corruptions to other machines. If a block does not match the recorded checksum, the ChunkServer returns an error to the requestor and reports the mismatch to the master. In response, the requestor will read from other replicas, and the master will clone the chunk from another replica. After a valid new replica is in place, the master instructs the ChunkServer that reported the mismatch to delete its replica.
-2.  **For writes**, ChunkServer verifies the checksum of first and last data blocks that overlap the write range before performing the write. Then, it computes and records the new checksums. For a corrupted block, the ChunkServer returns an error to the requestor and reports the mismatch to the master.
-3.  **For appends**, checksum computation is optimized as there is no checksum verification on the last block; instead, just incrementally update the checksum for the last partial block and compute new checksums for any brand-new blocks filed by the append. This way, if the last partial block is already corrupted (and GFS fails to detect it now), the new checksum value will not match the stored data, and the corruption will be detected as usual when the block is next read.
+When a secondary replica fails, client writes to that replica start failing. The client retries; if retries exhaust, it reports failure to the master. The failed secondary misses mutations and becomes stale. The master eventually replaces it through re-replication and garbage-collects the stale replica.
 
-During idle periods, ChunkServers can scan and verify the contents of inactive chunks (prevents an inactive but corrupted chunk replica from fooling the master into thinking that it has enough valid replicas of a chunk).
+:::warning
+Stale replicas can be exposed to clients through cached metadata. GFS does **not** guarantee strong consistency on chunk reads. Applications must tolerate reading slightly stale data -- this is an explicit design choice, not a bug.
+:::
 
-Checksumming has little effect on read performance for the following reasons:
+## High availability through chunk replication
 
-- Since most of the reads span at least a few blocks, GFS needs to read and checksum only a relatively small amount of extra data for verification. GFS client code further reduces this overhead by trying to align reads at checksum block boundaries.
-- Checksum lookups and comparisons on the ChunkServer are done without any I/O.
-- Checksum calculation can often be overlapped with I/Os.
+Each chunk is replicated across multiple ChunkServers **on different racks** (default: 3 replicas). The master monitors replica counts and triggers re-replication when:
+
+- A ChunkServer goes offline
+- [Checksum](/docs/system-design-patterns/95-14-checksum) verification detects corruption
+- The replication factor is increased
+
+A chunk is irreversibly lost only if **all** its replicas fail before re-replication completes. Even then, the data becomes **unavailable, not corrupted** -- applications get clear errors rather than garbage data.
+
+## Data integrity through checksums
+
+Each ChunkServer independently verifies data integrity using [checksums](/docs/system-design-patterns/95-14-checksum). Every chunk is divided into **64KB blocks**, and each block has a **32-bit checksum** stored in memory and persisted separately from user data.
+
+| Operation | Checksum behavior |
+|-----------|------------------|
+| **Read** | Verify checksums of overlapping blocks **before** returning data. If mismatch: return error, report to master, master clones from good replica |
+| **Write** | Verify checksums of first and last overlapping blocks before writing. Compute and store new checksums after write |
+| **Append** | Skip verification of the last partial block; incrementally update its checksum and compute new checksums for new blocks. If the last block was already corrupted, the mismatch surfaces on the next read |
+| **Idle scan** | ChunkServers scan inactive chunks in the background, preventing dormant corrupted replicas from silently reducing redundancy |
+
+### Why checksums don't hurt read performance
+
+- Most reads span multiple blocks, so the extra verification data is proportionally small
+- Checksum lookups happen in memory -- no extra disk I/O
+- Checksum computation overlaps with data I/O
+- GFS client code aligns reads to checksum block boundaries to minimize overhead
+
+:::tip[Interview angle]
+Data integrity checking is a universal concern. GFS uses per-block checksums; [Dynamo](/docs/dynamo/dynamo-introduction) uses [Merkle trees](/docs/system-design-patterns/101-20-merkle-trees) to detect divergence between replicas. In an interview, pick the right tool: checksums for single-replica verification, Merkle trees for efficient cross-replica comparison.
+:::

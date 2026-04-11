@@ -3,32 +3,48 @@ title: 'Garbage Collection'
 sidebar_position: 55
 ---
 
-Let's learn how GFS implements garbage collection.
+What happens when you delete a file in GFS? Nothing -- at least not immediately. GFS uses **lazy deletion**, a design choice that trades immediate space reclamation for simplicity, reliability, and safety.
 
-## Garbage collection through lazy deletion
+## How lazy deletion works
 
-When a file is deleted, GFS does not immediately reclaim the physical space used by that file. Instead, it **follows a lazy garbage collection strategy**. When the client issues a delete file operation, GFS does two things:
+When a client deletes a file, GFS does two things and stops:
 
-1.  The master logs the deletion operation just like other changes.
-2.  The deleted file is renamed to a hidden name that also includes a deletion timestamp.
+| Step | Action |
+|------|--------|
+| 1 | The master logs the deletion to the [operation log](/docs/system-design-patterns/86-5-write-ahead-log) |
+| 2 | The file is **renamed** to a hidden name that includes a deletion timestamp |
 
-The file can still be read under the new, special name and can also be undeleted by renaming it back to normal. To reclaim the physical storage, the master, while performing regular scans of the file system, removes any such hidden files if they have existed for more than three days (this interval is configurable) and also deletes its in-memory metadata. This lazy deletion scheme provides a window of opportunity to a user who deleted a file by mistake to recover the file.
+The file still exists. It can be read under its hidden name and **undeleted** by renaming it back. This provides a recovery window for accidental deletions.
 
-The master, while performing regular scans of chunk namespace, deletes the metadata of all chunks that are not part of any file. Also, during the exchange of regular HeartBeat messages with the master, each ChunkServer reports a subset of the chunks it has, and the master replies with a list of chunks from that subset that are no longer present in the master's database; such chunks are then deleted from the ChunkServer.
+Actual physical reclamation happens later, in three stages:
+
+1. **File cleanup**: During regular namespace scans, the master removes hidden files older than **three days** (configurable) and deletes their in-memory metadata
+2. **Chunk metadata cleanup**: During chunk namespace scans, the master deletes metadata for orphaned chunks (chunks not referenced by any file)
+3. **ChunkServer cleanup**: During regular [HeartBeat](/docs/system-design-patterns/90-9-heartbeat) exchanges, each ChunkServer reports a subset of its chunks. The master replies with a list of chunks that are no longer in its database. The ChunkServer then deletes those chunks from local disk.
 
 ## Advantages of lazy deletion
 
-Here are the advantages of lazy deletion.
+| Advantage | Explanation |
+|-----------|-------------|
+| **Reliability** | If a chunk deletion message is lost, no retry is needed -- the next HeartBeat exchange catches it |
+| **Batching** | Storage reclamation merges into existing background activities (namespace scans, HeartBeat exchanges), amortizing the cost |
+| **Off-peak execution** | Garbage collection runs when the master is relatively idle |
+| **Accidental deletion safety** | The three-day window lets users recover mistakenly deleted files |
 
-- Simple and reliable. If the chunk deletion message is lost, the master does not have to retry. The ChunkServer can perform the garbage collection with the subsequent heartbeat messages.
-- GFS merges storage reclamation into regular background activities of the master, such as the regular scans of the filesystem or the exchange of HeartBeat messages. Thus, it is done in batches, and the cost is amortized.
-- Garbage collection takes place when the master is relatively free.
-- Lazy deletion provides safety against accidental, irreversible deletions.
+:::tip[Interview angle]
+Lazy deletion is a pattern that appears across many systems. Cassandra uses tombstones and compaction to defer deletion. Cloud storage services (S3, GCS) offer versioning and soft-delete for similar safety. In an interview, framing deletion as a two-phase process (mark, then sweep) shows you understand the reliability benefits of deferred cleanup.
+:::
 
 ## Disadvantages of lazy deletion
 
-As we know, after deletion, storage space does not become available immediately. Applications that frequently create and delete files may not be able to reuse the storage right away. To overcome this, GFS provides following options:
+Deleted files continue to consume storage for up to three days. Applications that rapidly create and delete temporary files cannot reuse that space immediately.
 
-- If a client deletes a deleted file again, GFS expedites the storage reclamation.
-- Users can specify directories that are to be stored without replication.
-- Users can also specify directories where deletion takes place immediately.
+GFS offers workarounds:
+
+- **Expedited reclamation**: Deleting an already-deleted file (re-issuing delete on the hidden name) triggers immediate cleanup
+- **No-replication directories**: Users can designate directories where files are stored without replication, reducing waste
+- **Immediate deletion directories**: Users can specify directories where deletion bypasses the lazy phase entirely
+
+:::warning
+The three-day default delay means cluster capacity planning must account for "dead but not yet collected" data. In a system with high file churn, this overhead can be significant. Always factor garbage collection lag into storage capacity estimates.
+:::

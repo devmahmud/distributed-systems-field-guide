@@ -3,37 +3,89 @@ title: 'Hadoop Distributed File System Introduction'
 sidebar_position: 58
 ---
 
-Design a distributed system that can store huge files (terabyte and larger). The system should be scalable, reliable, and highly available.
+Design a distributed system that can store huge files (terabytes and larger). The system should be scalable, reliable, and highly available.
 
-## What is Hadoop Distributed File System (HDFS)?
+## Why HDFS matters
 
-HDFS is a distributed file system and was built to store unstructured data. It is designed to store huge files reliably and stream those files at high bandwidth to user applications.
+Google published the GFS paper in 2003. It described a brilliant file system, but it was proprietary -- no one outside Google could use it. The open-source world needed its own version.
 
-HDFS is a variant and a simplified version of the Google File System (GFS). A lot of HDFS architectural decisions are inspired by GFS design. HDFS is built around the idea that the most efficient data processing pattern is a **write-once, read-many-times** pattern.
+HDFS is that version. Built as part of the [Apache Hadoop](https://hadoop.apache.org/) project, HDFS is a **simplified, open-source reimplementation** of GFS's core ideas. It powers the big data ecosystem -- every Hadoop MapReduce job, every Spark computation, every Hive query reads from and writes to HDFS.
 
-## Background
+Understanding HDFS alongside [GFS](/docs/gfs/google-file-system-introduction) is valuable because it shows how the same architectural principles get adapted when constraints change. HDFS made different trade-offs than GFS (no concurrent writers, simpler consistency model) and those differences reveal what's essential in the GFS design versus what's Google-specific.
 
-[Apache Hadoop](https://hadoop.apache.org/) is a software framework that provides a distributed file storage system and distributed computing for analyzing and transforming very large data sets using the [MapReduce](https://hadoop.apache.org/docs/r1.2.1/mapred_tutorial.html) programming model. HDFS is the default file storage system in Hadoop. It is designed to be a **distributed**, **scalable**, **fault-tolerant** file system that primarily caters to the needs of the **MapReduce** paradigm.
-
-Both HDFS and GFS were built to store very large files and scale to store petabytes of storage. Both were built for handling batch processing on huge data sets and were designed for data-intensive applications and not for end-users. Like GFS, HDFS is also not
-
-**POSIX-compliant** and is not a mountable file system on its own. It is typically accessed via HDFS clients or by using application programming interface (API) calls from the Hadoop libraries.
-
-:::info[posix]
-
-The Portable Operating System Interface (POSIX) is an IEEE standard designed to facilitate application portability. It defines the uniform APIs provided by variants of Unix and other operating systems.
-
+:::tip[Interview insight]
+HDFS is a cleaner, more approachable version of GFS. If an interviewer asks you to design a distributed file system, HDFS's architecture (NameNode + DataNodes, block replication, rack-aware placement) is the standard answer. You can then discuss how GFS differs for extra depth.
 :::
 
-Given the current HDFS design, the following types of applications are not a good fit for HDFS:
+## What is HDFS?
 
-1.  **Low-latency data access:**  
-    HDFS is optimized for high throughput (which may come at the expense of latency). Therefore, applications that need low-latency data access will not work well with HDFS.
-2.  **Lots of small files:**  
-    HDFS has a central server called NameNode, which holds all the filesystem metadata in memory. This limits the number of files in the filesystem by the amount of memory on the NameNode. Although storing millions of files is feasible, billions are beyond the capability of the current hardware.
-3.  **No concurrent writers and arbitrary file modifications:**  
-    Contrary to GFS, multiple writers cannot concurrently write to an HDFS file. Furthermore, writes are always made at the end of the file, in an append-only fashion; **there is no support for modifications at arbitrary offsets in a file**.
+HDFS is a **distributed file system** designed to store unstructured data reliably across clusters of commodity hardware, streaming it at high bandwidth to user applications.
+
+| Property | Detail |
+|----------|--------|
+| **Based on** | Google File System (GFS) |
+| **Architecture** | Leader-based: **NameNode** (master) + **DataNodes** (workers) |
+| **Optimized for** | Large sequential reads and writes, batch processing |
+| **Block size** | 128MB (vs. GFS's 64MB chunks) |
+| **Replication** | 3 replicas per block (configurable), rack-aware placement |
+| **Consistency** | Strong consistency; write-once, read-many |
+| **Access pattern** | Write once, append only, read many times |
+
+## HDFS vs. GFS: key differences
+
+| Aspect | GFS | HDFS |
+|--------|-----|------|
+| Chunk/block size | 64MB | 128MB |
+| Concurrent appends | Yes (multiple writers) | **No** (single writer per file) |
+| Random writes | Limited support | **No support** -- append-only |
+| Consistency model | Relaxed (defined per operation) | Stronger (single-writer simplifies things) |
+| Snapshots | Built-in | Supported (since later versions) |
+| Open source | No | Yes |
+
+:::info[Why the differences?]
+GFS was designed for Google's specific workloads, which included concurrent appends from many producers (e.g., web crawlers writing to the same log file). HDFS's primary workload is MapReduce, where files are written by a single job and read by many. Dropping concurrent writes dramatically simplified HDFS's design.
+:::
+
+## When HDFS fits (and when it doesn't)
+
+**Good fit:**
+- **Batch processing** -- MapReduce, Spark, Hive jobs that read and write large files sequentially
+- **Data lakes** -- Store raw, unprocessed data at massive scale for later analysis
+- **Log storage** -- Aggregate and store logs from thousands of servers
+- **Write-once, read-many workloads** -- Data that's produced once and analyzed repeatedly
+
+**Poor fit:**
+
+| Anti-pattern | Why |
+|-------------|-----|
+| **Low-latency access** | HDFS optimizes for throughput, not latency. For millisecond reads, use [BigTable](/docs/bigtable/bigtable-introduction)/HBase |
+| **Billions of small files** | The NameNode holds all metadata in memory. Each file consumes ~150 bytes of memory. Billions of files would exhaust the NameNode |
+| **Concurrent writers** | Unlike GFS, HDFS does not support multiple writers to the same file |
+| **Random writes** | Writes are append-only; you cannot modify data at arbitrary offsets |
+
+:::tip[The NameNode bottleneck]
+The NameNode is HDFS's biggest limitation. All metadata lives in its memory, which caps the number of files the system can manage. This is a direct consequence of choosing a **single-master architecture** (like GFS) for simplicity. It works well for millions of large files but breaks down with billions of small ones.
+:::
 
 ## APIs
 
-HDFS does not provide standard POSIX-like APIs. Instead, it exposes user-level APIs. In HDFS, files are organized hierarchically in directories and identified by their pathnames. HDFS supports the usual file system operations, e.g., files and directories can be **created**, **deleted**, **renamed**, **moved**, and **symbolic links** can be created. All **read** and **write** operations are done in an append-only fashion.
+Like GFS, HDFS does **not** provide POSIX-compliant APIs. It exposes user-level APIs through the Hadoop libraries:
+
+- Files and directories can be **created**, **deleted**, **renamed**, and **moved**
+- **Symbolic links** are supported
+- **Reads** and **writes** are append-only
+- All operations go through the HDFS client or Hadoop API calls
+
+:::info[POSIX]
+The Portable Operating System Interface (POSIX) is an IEEE standard that defines uniform APIs for Unix-like operating systems. HDFS skips POSIX compliance for the same reason GFS did -- it would impose constraints that don't match the actual workload.
+:::
+
+## What's next
+
+In the following chapters, we'll explore:
+- HDFS's [high-level architecture](/docs/hdfs/high-level-architecture) -- NameNode, DataNodes, and block management
+- A [deep dive](/docs/hdfs/deep-dive) into HDFS internals
+- The anatomy of [read](/docs/hdfs/anatomy-of-a-read-operation) and [write](/docs/hdfs/anatomy-of-a-write-operation) operations
+- [Data integrity and caching](/docs/hdfs/data-integrity-caching)
+- [Fault tolerance](/docs/hdfs/fault-tolerance) -- what happens when nodes die
+- [High availability](/docs/hdfs/hdfs-high-availability-ha) -- solving the NameNode single-point-of-failure problem

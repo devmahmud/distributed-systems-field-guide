@@ -3,38 +3,51 @@ title: 'Partitioning and High-level Architecture'
 sidebar_position: 71
 ---
 
-This lesson gives a brief overview of BigTable's architecture and its data partitioning scheme.
+A single BigTable instance can store petabytes of data. How does it break that data into manageable pieces and distribute them across thousands of machines? The answer is **tablets** -- contiguous ranges of rows that serve as the unit of distribution and load balancing.
 
 ## Table partitioning
 
-A single instance of a BigTable implementation is known as a cluster. Each cluster can store a number of tables where each table is split into multiple **Tablets**, each around 100–200 MB in size.
+A BigTable cluster stores multiple tables, and each table is split into **Tablets** (typically 100--200 MB each).
 
 ![Image](/img/71-1.png)
 
-- A Tablet holds a contiguous range of rows.
-- The table is broken into Tablets at row boundaries.
-- Initially, each table consists of only one Tablet. As the table grows, multiple Tablets are created. By default, a table is split at around 100 to 200 MB.
-- Tablets are the unit of distribution and load balancing (more about this later).
-- Since the table is sorted by row, reads of short ranges of rows are always efficient, that is to say, communicating with a small number of Tablets. This also means that selecting a row key with a high degree of locality is very important.
-- Each Tablet is assigned to a **Tablet server** (discussed later), which manages all read/write requests of that Tablet.
+| Property | Detail |
+|----------|--------|
+| **Content** | A contiguous range of rows, split at row boundaries |
+| **Initial state** | Each table starts as a single Tablet |
+| **Splitting** | Automatic when a Tablet reaches ~100--200 MB |
+| **Unit of** | Distribution, load balancing, and fault isolation |
+| **Ownership** | Each Tablet is assigned to exactly one **Tablet server** |
+
+Because the table is sorted by row key, reads over short row ranges touch only a small number of Tablets. This makes **row key design** critical -- keys with high locality yield efficient range scans.
+
+:::tip[Interview angle]
+BigTable uses **range-based partitioning**, not consistent hashing. This means sequential row keys land on the same Tablet, enabling fast range scans -- but it also creates hotspot risk if many writes target the same key prefix. Contrast this with [Consistent Hashing](/docs/system-design-patterns/83-2-consistent-hashing) used by Dynamo and Cassandra, which distributes writes evenly but makes range scans expensive.
+:::
 
 ## High-level architecture
 
-The architecture of a BigTable cluster consists of three major components:
+A BigTable cluster has three major components:
 
-1.  **Client Library**: A library component that is linked into every client. The client talks to BigTable through this library.
-2.  **One master server**: Responsible for performing metadata operations and assigning Tablets to Tablet servers and managing them.
-3.  **Many Tablet servers**: Each Tablet server serves read and write of the data to the Tablets it is assigned.
+| Component | Role |
+|-----------|------|
+| **Client library** | Linked into every client application; handles communication with BigTable |
+| **Master server** (one) | Assigns Tablets to Tablet servers, manages metadata operations, handles load balancing |
+| **Tablet servers** (many) | Serve reads and writes for their assigned Tablets |
 
-BigTable is built on top of several other pieces from Google infrastructure:
+BigTable builds on four pieces of Google infrastructure:
 
-1.  **GFS**: BigTable uses the Google File System to store its data and log files.
-2.  **SSTable**: Google's SSTable (Sorted String Table) file format is used to store BigTable data. SSTable provides a persistent, ordered, and immutable map from keys to values (more on this later). SSTable is designed in such a way that any data access requires, at most, a single disk access.
-3.  **Chubby**: BigTable uses a highly available and persistent distributed lock service called Chubby to handle synchronization issues and store configuration information.
-4.  **Cluster Scheduling System**: Google has a cluster management system that schedules, monitors, and manages the Bigtable's cluster.
-
-Let's understand these components one by one.
+| Infrastructure | Purpose |
+|----------------|---------|
+| **[GFS](/docs/gfs/google-file-system-introduction)** | Stores data files (SSTables) and commit logs durably |
+| **SSTable** | Persistent, ordered, immutable map from keys to values -- the on-disk format |
+| **[Chubby](/docs/chubby/chubby-introduction)** | Distributed lock service for master election, schema storage, Tablet server discovery |
+| **Cluster Scheduling System** | Schedules, monitors, and manages the BigTable cluster |
 
 ![High-level architecture of BigTable](/img/71-2.png)
 
 _High-level architecture of BigTable_
+
+:::warning
+The master is **not** on the data path. Clients never talk to the master for reads or writes -- they go directly to Tablet servers. The master handles only metadata and coordination. This separation is what prevents the single master from becoming a bottleneck, following the [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) pattern.
+:::

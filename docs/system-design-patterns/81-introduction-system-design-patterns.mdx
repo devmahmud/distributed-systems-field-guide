@@ -1,31 +1,63 @@
 ---
-title: 'Introduction System Design Patterns'
+title: 'Introduction: System Design Patterns'
 sidebar_position: 81
 ---
 
-In the following chapters, we will discuss a set of system design patterns. These patterns refer to common design problems related to distributed systems and their solutions. Knowing these patterns is very important as they can be applied to all types of distributed systems and are very handy, especially in a system design interview.
+If Part 1 of this course is about studying specific houses, Part 2 is about understanding the bricks, beams, and blueprints they're all built from.
 
-Here is the list of patterns we will be discussing:
+Every distributed system -- no matter how different it looks on the surface -- is assembled from a surprisingly small set of recurring techniques. Dynamo uses consistent hashing for data distribution. So does Cassandra. Kafka uses write-ahead logs for durability. So does GFS. BigTable uses Bloom filters to avoid unnecessary disk reads. So does Cassandra.
 
-1.  Bloom Filters
-2.  Consistent Hashing
-3.  Quorum
-4.  Leader and Follower
-5.  Write-ahead Log
-6.  Segmented Log
-7.  High-Water mark
-8.  Lease
-9.  Heartbeat
-10. Gossip Protocol
-11. Phi Accrual Failure Detection
-12. Split-brain
-13. Fencing
-14. Checksum
-15. Vector Clocks
-16. CAP Theorem
-17. PACELEC Theorem
-18. Hinted Handoff
-19. Read Repair
-20. Merkle Trees
+These techniques keep showing up because distributed systems keep facing the same fundamental problems:
 
-Let's get going.
+- **How do you spread data across machines?** (Consistent Hashing)
+- **How do you agree on the state of the world?** (Quorum, Leader and Follower)
+- **How do you survive crashes?** (Write-ahead Log, Checksum)
+- **How do you detect failures?** (Heartbeat, Gossip Protocol, Phi Accrual)
+- **How do you handle conflicts?** (Vector Clocks, Read Repair, Merkle Trees)
+- **How do you reason about trade-offs?** (CAP Theorem, PACELC)
+
+We call these **System Design Patterns** -- reusable solutions to the problems that come up in every distributed system. Knowing them gives you a vocabulary for system design conversations and a toolkit for interviews.
+
+## The patterns
+
+| # | Pattern | One-line summary |
+|---|---------|-----------------|
+| 1 | [Bloom Filters](82-1-bloom-filters.mdx) | Probabilistically check set membership without reading data |
+| 2 | [Consistent Hashing](83-2-consistent-hashing.mdx) | Distribute data so adding/removing nodes moves minimal keys |
+| 3 | [Quorum](84-3-quorum.mdx) | Require a minimum number of nodes to agree on reads/writes |
+| 4 | [Leader and Follower](85-4-leader-and-follower.mdx) | Elect one node to coordinate, others replicate |
+| 5 | [Write-ahead Log](86-5-write-ahead-log.mdx) | Log every change before applying it, so you can recover |
+| 6 | [Segmented Log](87-6-segmented-log.mdx) | Split logs into segments to manage size and enable cleanup |
+| 7 | [High-Water Mark](88-7-high-water-mark.mdx) | Track how far replication has progressed |
+| 8 | [Lease](89-8-lease.mdx) | Grant time-limited ownership to prevent conflicts |
+| 9 | [Heartbeat](90-9-heartbeat.mdx) | Periodic signals to prove a node is alive |
+| 10 | [Gossip Protocol](91-10-gossip-protocol.mdx) | Spread information by telling random neighbors |
+| 11 | [Phi Accrual Failure Detection](92-11-phi-accrual-failure-detection.mdx) | Probabilistic failure detection that adapts to network conditions |
+| 12 | [Split-brain](93-12-split-brain.mdx) | When a network partition makes two nodes think they're both leader |
+| 13 | [Fencing](94-13-fencing.mdx) | Prevent stale leaders from corrupting data |
+| 14 | [Checksum](95-14-checksum.mdx) | Detect data corruption with hash verification |
+| 15 | [Vector Clocks](96-15-vector-clocks.mdx) | Track causal ordering across distributed writes |
+| 16 | [CAP Theorem](97-16-cap-theorem.mdx) | You can't have consistency, availability, and partition tolerance all at once |
+| 17 | [PACELC Theorem](98-17-pacelc-theorem.mdx) | Even without partitions, there's a latency vs. consistency trade-off |
+| 18 | [Hinted Handoff](99-18-hinted-handoff.mdx) | Temporarily store writes meant for a downed node |
+| 19 | [Read Repair](100-19-read-repair.mdx) | Fix stale replicas when you detect inconsistency during reads |
+| 20 | [Merkle Trees](101-20-merkle-trees.mdx) | Efficiently detect which data differs between replicas |
+
+## How patterns connect to systems
+
+Each pattern page includes **Examples** showing which real systems use it. Here's a preview of how densely connected these patterns are:
+
+| Pattern | Dynamo | Cassandra | BigTable | Kafka | GFS | HDFS | Chubby |
+|---------|--------|-----------|----------|-------|-----|------|--------|
+| Consistent Hashing | ✔ | ✔ | | | | | |
+| Quorum | ✔ | ✔ | | | | | |
+| Write-ahead Log | | | ✔ | ✔ | ✔ | ✔ | |
+| Leader and Follower | | | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Gossip Protocol | ✔ | ✔ | | | | | |
+| Vector Clocks | ✔ | | | | | | |
+| Bloom Filters | | ✔ | ✔ | | | | |
+| Heartbeat | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Checksum | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | |
+| Lease | | | | | ✔ | ✔ | ✔ |
+
+Notice how the same patterns appear in system after system. That's the whole point -- **learn the pattern once, recognize it everywhere**.

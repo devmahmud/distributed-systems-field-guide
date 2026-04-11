@@ -3,20 +3,57 @@ title: 'GFS Consistency Model and Snapshotting'
 sidebar_position: 53
 ---
 
-This lesson will explain how GFS handles the consistency of its operations and data. Additionally, we will look into how GFS implements a snapshotting operation.
+Every distributed storage system must answer: what guarantees do clients get about the data they read? GFS's answer is deliberately **relaxed** -- it trades strong consistency for simplicity and throughput, pushing edge-case handling to applications.
 
 ## GFS consistency model
 
-To keep things simple and efficient, GFS has a relaxed consistency model.
+### Metadata consistency
 
-Metadata operations (e.g., file creation) are atomic. They are handled exclusively by the master. Namespace locking guarantees atomicity and correctness, whereas the master's operation log defines a global total order of these operations.
+Metadata operations (file creation, deletion, renaming) are **strongly consistent**. They are handled exclusively by the single master, serialized through namespace locking, and ordered by the master's [operation log](/docs/system-design-patterns/86-5-write-ahead-log).
 
-In data mutations, there is an important distinction between `write` and `append` operations. Write operations specify an offset at which mutations should occur, whereas `appends` are always applied at the end of the file. This means that for the `write` operation, the offset in the chunk is predetermined, whereas for `append`, the system decides. Concurrent writes to the same location are not serializable and may result in corrupted regions of the file. With `append` operations, GFS guarantees the append will happen at-least-once and atomically (that is, as a contiguous sequence of bytes). The system does not guarantee that all copies of the chunk will be identical (some may have duplicate data).
+### Data mutation consistency
+
+Data mutations are where things get nuanced. The guarantees differ by operation type:
+
+| Operation | Concurrent behavior | Consistency guarantee |
+|-----------|-------------------|----------------------|
+| **Write** (client-specified offset) | Concurrent writes to the same region are **not serialized** | Undefined -- region may contain mixed fragments from multiple clients |
+| **Record append** | GFS picks the offset; each append is atomic | **At-least-once, atomic** -- data may appear more than once, but each copy is a contiguous byte sequence |
+| **Namespace operations** | Serialized by master locks | **Strongly consistent** |
+
+The key distinction: for writes, the **client** specifies the offset, so concurrent writes can collide. For appends, the **system** chooses the offset, so it can serialize them without coordination among clients.
+
+:::warning
+GFS does **not** guarantee that all replicas of a chunk are byte-wise identical. After failed mutations and retries, replicas may contain different data (padding, duplicates, or partial records in different positions). Applications must use checksums and record IDs to validate data on read. This is the price of relaxed consistency.
+:::
+
+:::tip[Interview angle]
+When discussing consistency models in interviews, use GFS as a concrete example of a system that **intentionally weakens consistency** for performance. Compare it with systems that make different tradeoffs:
+- **HDFS** follows a similar model (single-writer, append-only) but enforces stricter replica consistency
+- **Dynamo** and [Cassandra](/docs/dynamo/dynamo-introduction) use eventual consistency with conflict resolution
+- **Chubby/ZooKeeper** provide strong consistency via consensus, but for small amounts of metadata
+
+The [CAP theorem](/docs/system-design-patterns/97-16-cap-theorem) and [PACELC theorem](/docs/system-design-patterns/98-17-pacelc-theorem) provide the theoretical framework for these tradeoffs.
+:::
 
 ## Snapshotting
 
-A snapshot is a copy of some subtree of the global namespace as it exists at a given point in time. GFS clients use snapshotting to efficiently branch two versions of the same data. Snapshots in GFS are initially **zero-copy**. This means that data copies are made only when clients make a request to modify the chunks. This scheme is known as **copy-on-write**.
+GFS supports **snapshot** -- an efficient copy of a file or directory subtree at a point in time. Snapshots enable cheap branching of large datasets for checkpointing or experimentation.
 
-When the master receives a snapshot request, it first revokes any outstanding leases on the chunks in the files to snapshot. It waits for leases to be revoked or expired and logs the snapshot operation to the operation log. The snapshot is then made by duplicating the metadata for the source directory tree. Newly created snapshot files still point to the original chunks.
+### Copy-on-write design
 
-When a client makes a request to write to one of these chunks, the master detects that it is a copy-on-write chunk by examining its reference count (which will be more than one). At this point, the master asks each ChunkServer holding the replica to make a copy of the chunk and store it locally. These local copies are made to avoid copying the chunk over the network. Once the copy is complete, the master issues a lease for the new copy, and the write proceeds.
+Snapshots are initially **zero-copy**. No data is duplicated until someone tries to modify a snapshotted chunk. The mechanism:
+
+1. **Revoke leases**: The master revokes all outstanding leases on chunks covered by the snapshot and waits for them to expire
+2. **Log the operation**: The master writes the snapshot to the [operation log](/docs/system-design-patterns/86-5-write-ahead-log) for durability
+3. **Duplicate metadata only**: The master duplicates the metadata (namespace entries and file-to-chunk mappings) for the source tree. The new snapshot files point to the **original chunks** -- no data is copied
+4. **Copy on first write**: When a client later writes to one of these shared chunks, the master detects it via a **reference count > 1**. It then:
+   - Instructs each ChunkServer holding the chunk to make a **local copy** (no network transfer needed)
+   - Issues a lease for the new copy
+   - The write proceeds on the new copy, leaving the original chunk untouched
+
+This copy-on-write scheme means snapshots of multi-terabyte directory trees complete almost instantly -- the only cost is metadata duplication. Data copying is deferred and amortized across subsequent writes.
+
+:::tip[Interview angle]
+Copy-on-write snapshots appear across many systems: Linux `fork()`, ZFS snapshots, Docker image layers, and database MVCC. If asked about efficient snapshots in an interview, explain the three-step pattern: (1) share the original data, (2) track references, (3) copy only on mutation. GFS adds the lease-revocation step to prevent writes during snapshot creation.
+:::

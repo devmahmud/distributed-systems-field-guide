@@ -3,33 +3,47 @@ title: 'The Life of BigTables Read & Write Operations'
 sidebar_position: 76
 ---
 
-Let's explore how BigTable handles its read and write operations.
+What happens, step by step, when a client writes a row to BigTable? What about when it reads one? The write path prioritizes **durability and speed** (append-only log + in-memory buffer), while the read path prioritizes **freshness** (merge across MemTable and SSTables). Both paths bypass the master entirely.
 
 ## Write request
 
-Upon receiving a write request, a Tablet server performs the following set of steps:
+When a Tablet server receives a write:
 
-1.  Checks that the request is well-formed.
-2.  Checks that the sender is authorized to perform the mutation. This authorization is performed based on the Access Control Lists (ACLs) that are stored in a chubby file.
-3.  If the above two conditions are met, the mutation is written to the commit-log in GFS that stores redo records.
-4.  Once the mutation is committed to the commit-log, its contents are stored in memory in a sorted buffer called MemTable.
-5.  After inserting the data into the MemTable, acknowledgment is sent to the client that the data has been successfully written.
-6.  Periodically, MemTables are flushed to SSTables, and SSTables are merged during compaction (discussed later).
+| Step | Action |
+|------|--------|
+| 1 | Validate the request is well-formed |
+| 2 | Authorize the sender via ACLs stored in [Chubby](/docs/chubby/chubby-introduction) |
+| 3 | Append the mutation to the **commit log** in [GFS](/docs/gfs/google-file-system-introduction) ([Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) pattern) |
+| 4 | Insert the mutation into the in-memory **MemTable** |
+| 5 | Acknowledge success to the client |
+| 6 | Periodically flush MemTables to SSTables; merge SSTables during compaction |
 
 ![The anatomy of a write request](/img/76-1.png)
 
 _The anatomy of a write request_
 
+:::tip[Interview angle]
+Notice the order: commit log **first**, then MemTable, then acknowledge. The client gets an ACK only after the mutation is durable on GFS. This guarantees that no acknowledged write is lost, even if the Tablet server crashes immediately after responding. This is the textbook [Write-Ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) pattern -- a must-know for any storage system interview.
+:::
+
 ## Read request
 
-Upon receiving a read request, a Tablet server performs the following set of steps:
+When a Tablet server receives a read:
 
-1.  Checks that the request is well-formed and the sender is authorized
-2.  Returns the rows if they are available in the Cache (discussed later)
-3.  Reads MemTable first to find the required rows
-4.  Reads SSTable indexes that are loaded in memory to find SSTables that will have the required data, then reads the rows from those SSTables
-5.  Merge rows read from MemTable and SSTables to find the required version of the data. Since the SSTables and the MemTable are sorted, the merged view can be formed efficiently.
+| Step | Action |
+|------|--------|
+| 1 | Validate the request and authorize the sender |
+| 2 | Check the **cache** (Scan Cache and Block Cache) for a hit |
+| 3 | Read the **MemTable** for the most recent mutations |
+| 4 | Consult **SSTable indexes** (loaded in memory) to identify relevant SSTables |
+| 5 | **Merge** rows from MemTable and SSTables to produce the final result |
+
+Since both the MemTable and SSTables are sorted by key, the merge operation is efficient -- it behaves like a merge step in merge-sort.
 
 ![The anatomy of a read request](/img/76-2.png)
 
 _The anatomy of a read request_
+
+:::warning
+A read may need to touch **every SSTable** that makes up a Tablet if the key exists in multiple files (due to updates and compaction lag). This is the main cost of LSM-based storage. BigTable mitigates this with [Bloom Filters](/docs/system-design-patterns/82-1-bloom-filters) (skip SSTables that definitely don't contain the key), caching (avoid repeated disk reads), and compaction (reduce the number of SSTables).
+:::

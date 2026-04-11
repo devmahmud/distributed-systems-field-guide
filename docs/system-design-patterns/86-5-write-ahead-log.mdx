@@ -3,28 +3,60 @@ title: '5 Write-ahead Log'
 sidebar_position: 86
 ---
 
-Let's learn about write-ahead logging and its usage.
+Your database is halfway through writing a record when the power goes out. When the machine restarts, what state is the data in? Was the write applied completely, partially, or not at all? Without some form of recovery mechanism, you have no way to know.
 
 ## Background
 
-Machines can fail or restart anytime. If a program is in the middle of performing a data modification, what will happen when the machine it is running on loses power? When the machine restarts, the program might need to know the last thing it was doing. Based on its atomicity and durability needs, the program might need to decide to redo or undo or finish what it had started. How can the program know what it was doing before the system crash?
+Machines crash. Disks fail. Power gets cut. In any system that modifies data, you need a way to recover from mid-operation failures. The core challenge: how do you ensure that either a modification is fully applied, or it can be fully redone from scratch?
 
 ## Definition
 
-To guarantee durability and data integrity, each modification to the system is first written to an append-only log on the disk. This log is known as Write-Ahead Log (WAL) or transaction log or commit log. Writing to the WAL guarantees that if the machine crashes, the system will be able to recover and reapply the operation if necessary.
+Before applying any modification to the actual data, first write the modification to an **append-only log file** on disk. This log -- the **write-ahead log** (WAL), also called a **commit log** or **transaction log** -- serves as the system's source of truth. If the system crashes, it replays the log on restart to recover to a consistent state.
 
-## Solution
+## How it works
 
-The key idea behind the WAL is that all modifications before they are applied to the system are first written to a log file on the disk. Each log entry should contain enough information to redo or undo the modification. The log can be read on every restart to recover the previous state by replaying all the log entries. Using WAL results in a significantly reduced number of disk writes, because only the log file needs to be flushed to disk to guarantee that a transaction is committed, rather than every data file changed by the transaction.
+1. **Client sends a write** to the system
+2. **System appends the write to the WAL on disk** (sequential I/O -- fast)
+3. **System acknowledges the write** to the client (the data is now durable)
+4. **System applies the write to the in-memory data structure** (e.g., MemTable, cache)
+5. **On crash**: restart, read the WAL, replay any entries that weren't yet applied
 
-Each node, in a distributed environment, maintains its own log. WAL is always sequentially appended, which simplifies the handling of the log. Each log entry is given a unique identifier; this identifier helps in implementing certain other operations like **log segmentation**(discussed later) or **log purging**.
+The key insight: the WAL is **append-only** and **sequential**. This makes it extremely fast to write to (sequential disk writes are orders of magnitude faster than random writes). And since it's sequential, replaying it on recovery is straightforward -- just read from start to end.
 
-![Leader entertains requests from the client and is responsible for replicating and coordinating with followers](/img/wal-1.png)
+![Write-ahead log](/img/wal-1.png)
+_The write path: WAL first, then in-memory data structure_
 
-_Leader entertains requests from the client and is responsible for replicating and coordinating with followers_
+## Why not just write directly to the data files?
+
+Data files support random access (update any record at any position), which means random disk I/O -- slow and complex. If you crash during a random write, you might have a partially written record. With a WAL:
+- Every write is a sequential append (fast, atomic at the OS level for small writes)
+- The log is the sole authority -- even if the data files are corrupted, you can rebuild from the log
+- Recovery is deterministic: replay the log and you're back to a consistent state
+
+## WAL in the bigger picture
+
+WAL interacts with several other patterns:
+- [Segmented Log](/docs/system-design-patterns/87-6-segmented-log) -- Splits the WAL into manageable segments for cleanup and management
+- [High-Water Mark](/docs/system-design-patterns/88-7-high-water-mark) -- Tracks how much of the WAL has been replicated to followers
+- [Checksum](/docs/system-design-patterns/95-14-checksum) -- Each log entry can include a checksum to detect corruption
 
 ## Examples
 
-- **Cassandra**: To ensure durability, whenever a node receives a write request, it immediately writes the data to a commit log which is a WAL. Cassandra, before writing data to a MemTable, first writes it to the commit log. This provides durability in the case of an unexpected shutdown. On startup, any mutations in the commit log will be applied to MemTables.
-- **Kafka** implements a distributed Commit Log to persistently store all messages it receives.
-- **Chubby**: For fault tolerance and in the event of a leader crash, all database transactions are stored in a transaction log which is a WAL.
+### Cassandra
+When [Cassandra](/docs/cassandra/cassandra-introduction) receives a write, it first appends it to the **commit log** (WAL), then writes it to the in-memory **MemTable**. This ensures durability: if the node crashes before the MemTable is flushed to an SSTable, the commit log is replayed on startup to recover the data.
+
+### Kafka
+[Kafka](/docs/kafka/kafka-introduction) *is* essentially a distributed WAL. Every message produced to Kafka is appended to a **commit log** (partition file on disk). Kafka's entire value proposition -- durable, replayable, ordered message storage -- is built on the WAL pattern.
+
+### GFS
+The [GFS master](/docs/gfs/google-file-system-introduction) writes all metadata changes to an **operation log** before applying them. The operation log is replicated to remote machines for fault tolerance. On recovery, the master replays the log to reconstruct its metadata state.
+
+### Chubby
+[Chubby](/docs/chubby/chubby-introduction) stores all database transactions in a transaction log (WAL) for fault tolerance. If the Chubby master crashes, the new master replays the log to recover the database state.
+
+### HDFS
+The [HDFS NameNode](/docs/hdfs/hadoop-distributed-file-system-introduction) writes all metadata changes to an **EditLog** (WAL). The EditLog is replicated to a secondary NameNode or shared storage for recovery.
+
+:::tip[Interview angle]
+WAL is the answer to any interview question about "How do you ensure durability?" or "How do you recover from crashes?" The key points: (1) write to the log *before* acknowledging the client, (2) sequential I/O makes it fast, (3) replay the log on recovery. Nearly every database and distributed system uses this pattern -- it's as fundamental as it gets.
+:::

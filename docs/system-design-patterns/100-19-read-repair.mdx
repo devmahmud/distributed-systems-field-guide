@@ -3,22 +3,59 @@ title: '19 Read Repair'
 sidebar_position: 100
 ---
 
-Let's learn about read repair and its usage.
+A node was down for an hour. It missed several writes. [Hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff) delivered some of them, but not all (maybe the hint window expired). Now the node is back up and serving reads -- with stale data. How do you detect and fix this, without running a separate repair process?
 
 ## Background
 
-In Distributed Systems, where data is replicated across multiple nodes, some nodes can end up having stale data. Imagine a scenario where a node failed to receive a write or update request because it was down or there was a network partition. How do we ensure that the node gets the latest version of the data when it is healthy again?
+In eventually consistent systems, replicas can drift apart. Hinted handoff handles short-term failures, but it's not comprehensive -- hints can be lost, expire, or cover only a subset of missed writes. You need another mechanism to detect and fix stale replicas, ideally without adding a separate background process.
+
+The clever insight: **you're already reading from multiple replicas to satisfy the quorum. Why not compare them while you're at it?**
 
 ## Definition
 
-Repair stale data during the read operation, since at that point, we can read data from multiple nodes to perform a comparison and find nodes that have stale data. This mechanism is called Read Repair. Once the node with old data is known, the read repair operation pushes the newer version of data to nodes with the older version.
+During a read operation, the system reads from multiple replicas and **compares their responses**. If any replica has stale data, the system immediately pushes the latest version to it. This "repair during read" is called **read repair**.
 
-## Solution
+## How it works
 
-Based on the quorum, the system reads data from multiple nodes. For example, for Quorum=2, the system reads data from one node and digest of the data from the second node. The digest is a checksum of the data and is used to save network bandwidth. If the digest does not match, it means some replicas do not have the latest version of the data. In this case, the system reads the data from all the replicas to find the latest data. The system returns the latest data to the client and initiates a **Read Repair** request. The read repair operation pushes the latest version of data to nodes with the older version.
+1. Client sends a read request
+2. The coordinator reads the **full data** from one replica and a **digest** (checksum) from the others
+3. If digests match → all replicas are in sync, return the data
+4. If digests don't match → read full data from all replicas, determine the newest version
+5. Return the newest version to the client
+6. **Asynchronously push the newest version** to any replicas that had stale data
 
-When the read consistency level is less than 'All,' some systems perform a read repair probabilistically, for example, 10% of the requests. In this case, the system immediately sends a response to the client when the consistency level is met and performs the read repair asynchronously in the background.
+### Optimization: probabilistic read repair
+
+Comparing all replicas on every read is expensive. When the consistency level is less than `ALL`, many systems perform read repair **probabilistically** -- for example, only on 10% of reads. This reduces overhead while still gradually repairing stale replicas over time.
+
+| Full read repair (every read) | Probabilistic read repair |
+|------------------------------|--------------------------|
+| Every read repairs inconsistencies immediately | Repairs happen gradually over time |
+| Higher read latency (extra comparisons) | Lower overhead per read |
+| Used when consistency level = ALL | Used when consistency level < ALL |
+
+:::tip[The key insight]
+Read repair is **lazy** -- it only fixes data that's actually being read. Hot data (frequently accessed) gets repaired quickly. Cold data (rarely accessed) might remain stale for a long time. For cold data, you need [Merkle trees](/docs/system-design-patterns/101-20-merkle-trees) to proactively find and fix divergence.
+:::
+
+## The three layers of anti-entropy
+
+| Mechanism | When it runs | What it fixes | Speed |
+|-----------|-------------|---------------|-------|
+| [Hinted Handoff](/docs/system-design-patterns/99-18-hinted-handoff) | During write (proactive) | Temporary node failures | Immediate (when node recovers) |
+| **Read Repair** | During read (reactive) | Stale replicas for accessed data | On next read |
+| [Merkle Trees](/docs/system-design-patterns/101-20-merkle-trees) | Background process (proactive) | All divergence, including cold data | Eventually |
+
+These three mechanisms form a layered defense: hinted handoff catches most temporary failures, read repair fixes stale data as it's accessed, and Merkle trees sweep up everything else in the background.
 
 ## Examples
 
-**Cassandra** and **Dynamo** use 'Read Repair' to push the latest version of the data to nodes with the older versions.
+### Cassandra
+[Cassandra](/docs/cassandra/cassandra-introduction) implements both full and probabilistic read repair. The `read_repair_chance` setting controls the probability of triggering read repair on reads below the `ALL` consistency level. At `ALL` consistency, read repair always runs.
+
+### Dynamo
+[Dynamo](/docs/dynamo/dynamo-introduction) uses read repair as part of its anti-entropy strategy. During reads, the coordinator compares responses and pushes updates to stale replicas. This works together with Merkle tree-based background synchronization.
+
+:::tip[Interview angle]
+Read repair is the answer to "How do you fix stale replicas without a separate repair process?" The key insight: since you're already reading from multiple replicas for quorum, compare them and fix discrepancies on the spot. Mention it alongside hinted handoff and Merkle trees as three complementary anti-entropy mechanisms -- interviewers love seeing you understand the layered approach.
+:::

@@ -3,58 +3,46 @@ title: 'High-Level Architecture'
 sidebar_position: 3
 ---
 
-At a high level, Dynamo is a
+At a high level, Dynamo is a **Distributed Hash Table (DHT)** that is replicated across the cluster for high availability and fault tolerance.
 
-**Distributed Hash Table (DHT)** that is replicated across the cluster for high availability and fault tolerance.
-
-:::info
-
-- A DHT is a distributed storage system that can store data in key-value pairs like a hash table. Any DHT server can efficiently retrieve the value associated with a given key.
-- Fault tolerance refers to the ability of a system to continue operating without interruption when one or more of its components fail. Both high availability and fault tolerance have the same objective of ensuring that the system runs all the time without any degradation. Fault tolerance can be considered as an improved version of high availability, as it can tolerate any component failure or data loss by having redundant resources beyond what is typically needed.
-
+:::info[Key terms]
+- **DHT** -- A distributed storage system that provides key-value lookups. Any node in the DHT can efficiently retrieve the value for a given key.
+- **Fault tolerance** -- The ability to continue operating when components fail. Dynamo achieves this through redundancy: every piece of data exists on multiple nodes.
 :::
 
-## Introduction: Dynamo's architecture
+## Dynamo's architecture in one picture
 
-Dynamo's architecture can be summarized as follows (we will discuss all of these concepts in detail in the following lessons):
+Dynamo combines six techniques into a single coherent system. Here's how they fit together:
 
-### 1. Data distribution
+| Component | Technique | Pattern |
+|-----------|-----------|---------|
+| **Data distribution** | [Consistent Hashing](/docs/system-design-patterns/83-2-consistent-hashing) with virtual nodes | Spread data evenly; minimize movement when nodes join/leave |
+| **Data replication** | Optimistic replication → [eventual consistency](/docs/system-design-patterns/97-16-cap-theorem) | Replicate asynchronously for speed; tolerate temporary inconsistency |
+| **Temporary failure handling** | [Sloppy quorum](/docs/system-design-patterns/84-3-quorum) + [Hinted handoff](/docs/system-design-patterns/99-18-hinted-handoff) | Always accept writes, even when replicas are down |
+| **Node communication & failure detection** | [Gossip protocol](/docs/system-design-patterns/91-10-gossip-protocol) | Decentralized -- every node knows the state of every other node |
+| **Conflict detection** | [Vector clocks](/docs/system-design-patterns/96-15-vector-clocks) | Track causal history to detect concurrent writes |
+| **Permanent failure recovery** | [Merkle trees](/docs/system-design-patterns/101-20-merkle-trees) for anti-entropy | Efficiently find and fix divergence between replicas |
 
-Dynamo uses **Consistent Hashing** to distribute its data among nodes. Consistent hashing also makes it easy to add or remove nodes from a Dynamo cluster.
-
-### 2. Data replication and consistency
-
-Data is replicated optimistically, i.e., Dynamo provides eventual consistency.
-
-:::info
-
-In eventually consistent systems, copies of data don't always have to be identical as long as they are designed to eventually become consistent. In distributed systems, eventual consistency is used to achieve high availability.
-
+:::tip[The design philosophy]
+Notice that every component prioritizes **availability** over consistency. Sloppy quorum keeps writes flowing during failures. Hinted handoff stores data for downed nodes. Optimistic replication avoids waiting for confirmations. Conflict resolution happens later, during reads. This isn't an accident -- it's the direct consequence of Amazon's business requirement that the system must always accept writes.
 :::
 
-### 3. Handling temporary failures
+## How they work together
 
-To handle temporary failures, Dynamo replicates data to a **sloppy quorum** of other nodes in the system instead of a strict majority quorum.
+The flow for a typical write:
 
-:::info
+1. Client sends `put(key, value)` to any Dynamo node
+2. **Consistent hashing** determines which nodes should store this key
+3. The coordinator sends the write to the top N nodes on the **preference list**
+4. If a target node is down, a healthy node accepts the write via **sloppy quorum** and stores a **hint**
+5. Once W nodes confirm, the write is acknowledged to the client
+6. **Gossip protocol** keeps all nodes informed about who's alive and what ranges they own
+7. If a node was down, **hinted handoff** delivers the write when it recovers
+8. If a node was down for a long time, **Merkle trees** detect and repair divergence in the background
+9. If concurrent writes created conflicts, **vector clocks** detect them during the next read
 
-In a distributed environment, a quorum is the minimum number of servers on which a distributed operation needs to be performed successfully before declaring the overall success of the operation.
+Each of the following chapters dives deep into one of these components. But keep this big picture in mind -- Dynamo's power comes from how these pieces fit together, not from any single technique.
 
+:::tip[Interview angle]
+If asked to describe Dynamo's architecture, walk through this table. It shows you understand not just the individual techniques but *why* each was chosen and how they compose into a system that's always available for writes.
 :::
-
-### 4. Inter-node communication and failure detection
-
-Dynamo's nodes use **gossip protocol** to keep track of the cluster state.
-
-### 5. High availability
-
-Dynamo makes the system "always writeable" (or highly available) by using **hinted handoff**.
-
-### 6. Conflict resolution and handling permanent failures
-
-Since there are no write-time guarantees that nodes agree on values, Dynamo resolves potential conflicts using other mechanisms:
-
-- Use **vector clocks** to keep track of value history and reconcile divergent histories at read time.
-- In the background, dynamo uses an anti-entropy mechanism like **Merkle trees** to handle permanent failures.
-
-Let's discuss each of these concepts one by one.

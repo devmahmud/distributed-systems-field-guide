@@ -1,44 +1,77 @@
 ---
-title: 'Summary HDFS'
+title: 'Summary: HDFS'
 sidebar_position: 67
 ---
 
-Here is a quick summary of HDFS for you!
+## The big picture
 
-## Summary
+HDFS is the open-source world's answer to [GFS](/docs/gfs/google-file-system-introduction). It takes GFS's core architecture (single master, distributed storage nodes, large block sizes, replication) and adapts it for the Hadoop ecosystem, where the primary workload is MapReduce-style batch processing.
 
-- HDFS is a scalable distributed file system for large, distributed data-intensive applications.
-- HDFS uses commodity hardware to reduce infrastructure costs.
-- HDFS provides APIs for usual file operations like `create`, `delete`, `open`, `close`, `read`, and `write`.
-- Random writes are not possible; writes are always made at the end of the file in an append-only fashion.
-- HDFS does not support multiple concurrent writers.
-- An HDFS cluster consists of a **single NameNode** and **multiple DataNodes** and is accessed by multiple clients.
-- **Block**: Files are broken into fixed-size blocks (default 128MB), and blocks are replicated across a number of DataNodes to ensure fault-tolerance. The block size and the replication factor are configurable.
-- DataNodes store blocks on local disk as Linux files.
-- NameNode server is the coordinator of an HDFS cluster and is responsible for keeping track of all filesystem metadata.
-- NameNode keeps all metadata in memory for faster operations. For fault-tolerance and in the event of NameNode crash, all metadata changes are written to the disk onto an **EditLog**. This EditLog can also be replicated on a remote filesystem (e.g., NFS) or a secondary NameNode.
-- The NameNode does not keep a persistent record of which DataNodes have a replica of a given block. Instead, the NameNode asks each DataNode about what blocks it holds at NameNode startup and whenever a DataNode joins the cluster.
-- **FsImage**: The NameNode state is periodically serialized to disk and then replicated, so that on recovery, a NameNode may load the checkpoint into memory, replay any subsequent operations from the edit log, and be available again very quickly.
-- **HeartBeat**: The NameNode communicates with each DataNode through Heartbeat messages to pass instructions and collect its state.
-- **Client**: User applications interact with HDFS through its client. HDFS Client interacts with NameNode for metadata, but all data transfers happen directly between the client and DataNodes.
-- **Data Integrity**: Each DataNode uses checksumming to detect the corruption of stored data.
-- **Garbage Collection**: Any deleted file is renamed to a hidden name to be garbage collected later.
-- **Consistency**: HDFS is a strongly consistent file system. Each data block is replicated to multiple nodes, and a write is declared to be successful only after all the replicas have been written successfully.
-- **Cache**: For frequently accessed files, the blocks may be explicitly cached in the DataNode's memory, in an off-heap block cache.
-- **Erasure coding**: HDFS uses erasure coding to reduce replication overhead.
+HDFS made a key simplifying trade-off compared to GFS: **no concurrent writers**. GFS supported multiple clients appending to the same file simultaneously (a complex feature). HDFS restricts to single-writer, append-only access. This dramatically simplified the consistency model and implementation, at the cost of limiting some use cases.
 
-## System design patterns
+Understanding HDFS alongside GFS reveals what's **essential** in the distributed file system design (master/worker split, large blocks, replication) versus what's **workload-specific** (concurrent appends, relaxed consistency).
 
-Here is a summary of system design patterns used in HDFS.
+## Architecture at a glance
 
-- **Write-Ahead Log**: For fault tolerance and in the event of NameNode crash, all metadata changes are written to the disk onto an EditLog which is a write-ahead log.
-- **HeartBeat**: The HDFS NameNode periodically communicates with each DataNode in HeartBeat messages to give it instructions and collect its state.
-- **Split-Brain**: ZooKeeper is used to ensure that only one NameNode is active at any time. Fencing is used to put a fence around a previously active NameNode so that it cannot access cluster resources and hence stop serving any read/write request.
-- **Checksum:** Each DataNode uses checksumming to detect the corruption of stored data.
+| Component | Role | GFS equivalent |
+|-----------|------|---------------|
+| **NameNode** | Single master; manages all metadata in memory | Master |
+| **DataNodes** | Store 128MB blocks as local files | ChunkServers |
+| **Clients** | Talk to NameNode for metadata, directly to DataNodes for data | Clients |
+| **EditLog** | Write-ahead log for metadata changes | Operation log |
+| **FsImage** | Periodic checkpoint of NameNode state | Checkpoint |
+
+## How HDFS uses system design patterns
+
+| Problem | Pattern | How HDFS uses it |
+|---------|---------|-----------------|
+| Surviving NameNode crashes | [Write-ahead Log](/docs/system-design-patterns/86-5-write-ahead-log) | All metadata changes written to EditLog before being applied |
+| Monitoring DataNodes | [Heartbeat](/docs/system-design-patterns/90-9-heartbeat) | DataNodes send heartbeats every few seconds; missed heartbeats trigger re-replication |
+| Detecting data corruption | [Checksum](/docs/system-design-patterns/95-14-checksum) | Checksums computed per 512 bytes; verified on reads, corrupt blocks re-replicated |
+| Coordinating reads/writes | [Leader and Follower](/docs/system-design-patterns/85-4-leader-and-follower) | NameNode (leader) directs all metadata operations; DataNodes (followers) store data |
+| Preventing split-brain | [Split-brain](/docs/system-design-patterns/93-12-split-brain) + [Fencing](/docs/system-design-patterns/94-13-fencing) | ZooKeeper ensures one active NameNode; STONITH fences the old one |
+| Write access control | [Lease](/docs/system-design-patterns/89-8-lease) | Clients hold leases for file write access; expired leases free the file |
+
+## HDFS vs. GFS
+
+| Aspect | GFS | HDFS |
+|--------|-----|------|
+| Block/chunk size | 64MB | 128MB |
+| Concurrent appends | Yes (multiple writers) | No (single writer) |
+| Random writes | Limited | None (append-only) |
+| Consistency | Relaxed | Strong (single-writer simplification) |
+| Master HA | Log replication + manual failover | ZooKeeper-based automatic failover |
+| Open source | No | Yes |
+
+## The NameNode problem (and the solution)
+
+HDFS's biggest limitation is the **single NameNode**: all metadata lives in one node's memory, creating both a scalability ceiling (limited by RAM) and a single point of failure.
+
+**HDFS High Availability** solves the failure problem:
+- An **Active NameNode** and a **Standby NameNode** run simultaneously
+- Both share access to the EditLog (via shared NFS or a quorum journal)
+- If the active fails, the standby takes over automatically
+- [Fencing](/docs/system-design-patterns/94-13-fencing) (STONITH) ensures the old active can't corrupt shared state
+
+The scalability ceiling (number of files limited by NameNode memory) remains a fundamental limitation of HDFS's design. **HDFS Federation** partially addresses this by allowing multiple independent NameNodes, each managing a portion of the namespace.
+
+## Quick reference card
+
+| Property | Value |
+|----------|-------|
+| **Type** | Distributed file system |
+| **CAP classification** | CP -- strongly consistent |
+| **Architecture** | Single NameNode + multiple DataNodes |
+| **Block size** | 128MB (configurable) |
+| **Replication** | 3 replicas per block (configurable), rack-aware placement |
+| **Consistency** | Strong; write-once, read-many; single writer per file |
+| **Write model** | Append-only, no random writes |
+| **Metadata** | In-memory on NameNode, persisted via EditLog + FsImage |
+| **Failure recovery** | ZooKeeper-based HA with automatic failover |
+| **Open source** | Yes (Apache Hadoop) |
 
 ## References and further reading
 
 - [HDFS paper](https://storageconference.us/2010/Papers/MSST/Shvachko.pdf)
-- [HDFS High Availability (HA)architecture](https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HDFSHighAvailabilityWithNFS.html)
-- [Apache HDFS Architecture](https://hadoop.apache.org/docs/current/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html)
-- [Distributed File Systems: A Survey](http://ijcsit.com/docs/Volume%205/vol5issue03/ijcsit20140503234.pdf)
+- [HDFS High Availability architecture](https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HDFSHighAvailabilityWithNFS.html)
+- [Apache HDFS architecture guide](https://hadoop.apache.org/docs/current/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html)

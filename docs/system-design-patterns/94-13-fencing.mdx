@@ -3,23 +3,78 @@ title: '13 Fencing'
 sidebar_position: 94
 ---
 
-Let's learn about fencing and its usage.
+You've detected a [split-brain](/docs/system-design-patterns/93-12-split-brain) situation -- a zombie leader is still running after a new leader was elected. Generation numbers ensure nodes will *eventually* reject the zombie's commands. But what about the window between the new leader taking over and the zombie learning it's been replaced? During that window, the zombie might still issue writes, modify shared storage, or corrupt data.
+
+**Fencing** ensures the zombie can't do any damage during this dangerous transition period.
 
 ## Background
 
-In a leader-follower setup, when a leader fails, it is impossible to be sure that the leader has stopped working. For example, a slow network or a network partition can trigger a new leader election, even though the previous leader is still running and thinks it is still the active leader. Now, in this situation, if the system elects a new leader, how do we make sure that the old leader is not running and possibly issuing conflicting commands?
+In a leader-follower setup, detecting that the old leader is stale (via generation numbers) isn't enough. Consider this timeline:
+
+1. Leader A (generation 1) is serving writes to shared storage
+2. Leader A becomes unresponsive (network partition or GC pause)
+3. The cluster elects Leader B (generation 2)
+4. Leader B starts writing to shared storage
+5. Leader A comes back, doesn't yet know it's been replaced, and writes to shared storage
+
+Between steps 4 and 5, both leaders are writing to the same shared storage. Even though generation numbers will eventually resolve this, the concurrent writes during the overlap window can cause corruption.
+
+Fencing closes this window by **proactively blocking the old leader's access** to shared resources.
 
 ## Definition
 
-Put a 'Fence' around the previous leader to prevent it from doing any damage or causing corruption.
+**Fencing** puts a "fence" around the previously active leader, preventing it from accessing cluster resources and serving any read/write requests.
 
-## Solution
+## Fencing techniques
 
-Fencing is the idea of putting a fence around a previously active leader so that it cannot access cluster resources and hence stop serving any read/write request. The following two techniques are used:
+### Resource fencing
+Block the old leader's access to the specific resources it needs:
 
-- **Resource fencing**: Under this scheme, the system blocks the previously active leader from accessing resources needed to perform essential tasks. For example, revoking its access to the shared storage directory (typically by using a vendor-specific Network File System (NFS) command), or disabling its network port via a remote management command.
-- **Node fencing**: Under this scheme, the system stops the previously active leader from accessing all resources. A common way of doing this is to power off or reset the node. This is a very effective method of keeping it from accessing anything at all. This technique is also called STONIT or "Shoot The Other Node In The Head."
+- **Revoke shared storage access** -- Change NFS permissions or storage ACLs so the old leader's credentials no longer work
+- **Disable network ports** -- Use remote management commands to block the old leader's network access to critical services
+- **Invalidate tokens** -- If the storage system uses tokens/leases, revoke the old leader's token
+
+The advantage: surgical and targeted. The old leader node stays running (useful for debugging) but can't affect shared state.
+
+### Node fencing (STONITH)
+Stop the old leader entirely:
+
+- **Power off the node** -- Via IPMI, iLO, or cloud provider API
+- **Force restart** -- Hard reset the machine
+- **Kill the process** -- If the node is a VM or container, terminate it
+
+This is the nuclear option, known as **STONITH** -- "Shoot The Other Node In The Head." It's aggressive but unambiguous: a powered-off node definitely can't issue conflicting commands.
+
+| Technique | Precision | Certainty | Recovery |
+|-----------|-----------|-----------|----------|
+| Resource fencing | High (blocks specific access) | Medium (process still runs, might find another path) | Node stays up, can be re-added |
+| Node fencing (STONITH) | Low (kills everything) | High (node is definitely stopped) | Requires full restart |
+
+:::tip[When to use which]
+Resource fencing is preferred when you can reliably enumerate all the resources the old leader needs. Node fencing is the fallback when you can't be sure you've blocked every path -- when in doubt, kill the node.
+:::
+
+## How fencing works with generation numbers
+
+Fencing and [split-brain detection](/docs/system-design-patterns/93-12-split-brain) are complementary:
+
+1. **Generation numbers** ensure that *followers* reject stale commands -- they solve the problem from the recipient side
+2. **Fencing** ensures the *zombie leader* can't issue commands -- it solves the problem from the sender side
+3. Together, they close both sides of the window: even if fencing is slightly delayed, generation numbers provide a safety net, and vice versa
 
 ## Examples
 
-**HDFS** uses fencing to stop the previously active NameNode from accessing cluster resources, thereby stopping it from servicing requests.
+### HDFS
+HDFS is the textbook example of fencing in production. When a standby NameNode takes over as the active NameNode:
+1. It uses **STONITH** to fence the previously active NameNode -- typically by SSHing to the machine and killing the NameNode process
+2. It revokes the old NameNode's access to the shared edit log storage (resource fencing)
+3. Only then does it begin serving as the new active NameNode
+
+Without fencing, the old NameNode could write to the edit log concurrently with the new one, corrupting the file system's metadata.
+
+### Chubby / ZooKeeper
+Chubby's [lease](/docs/system-design-patterns/89-8-lease) mechanism is a form of time-based fencing. When a session lease expires, all locks held by that session are automatically released. The old leader loses its locks and therefore can't access the resources those locks protected. This is "soft fencing" -- it relies on all participants respecting the lease protocol.
+
+:::tip[Interview angle]
+Fencing comes up as a follow-up to split-brain: "OK, you have generation numbers. But what about the window before the zombie knows it's been replaced?" The answer: fence the old leader -- either block its resource access or kill the node. Always mention both the generation number (logical safety) and fencing (physical safety) as complementary defenses.
+:::

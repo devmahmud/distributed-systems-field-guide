@@ -3,17 +3,15 @@ title: 'Working with Tablets'
 sidebar_position: 75
 ---
 
-Since Tablets move around from server to server (due to load balancing, Tablet server failures, etc.), given a row, how do we find the correct Tablet server? To answer this, we need to find the Tablet whose row range covers the target row. BigTable maintains a 3-level hierarchy, analogous to that of a
-
-**B+ tree**, to store Tablet location information.
+Tablets move between servers constantly -- due to load balancing, server failures, and cluster scaling. So given a row key, how does a client find the right Tablet server? BigTable solves this with a **three-level metadata hierarchy**, analogous to a B+ tree.
 
 :::info[B+ Tree]
-
-A B+ tree is an m-ary tree, where each node has a variable (often large) number of children.
-
+A B+ tree is an m-ary tree where each node has a variable (often large) number of children.
 :::
 
-BigTable creates a special table, called **Metadata** table, to store Tablet locations. This Metadata table contains one row per Tablet that tells us which Tablet server is serving this Tablet. Each row in the METADATA table stores a Tablet's location under a row key that is an encoding of the Tablet’s table identifier and its end row.
+## Tablet location hierarchy
+
+BigTable stores Tablet locations in a special **METADATA table**. Each row in this table maps a Tablet to its serving Tablet server:
 
 ```text
 METADATA:
@@ -21,40 +19,80 @@ METADATA:
            Data: tablet server location
 ```
 
-BigTable stores the information about the Metadata table in two parts:
+The METADATA table itself can grow large, so BigTable splits it into two levels:
 
-1.  **Meta-1 Tablet** has one row for each data Tablet (or non-meta Tablet). Since Meta-1 Tablet can be big, it is split into multiple metadata Tablets and distributed to multiple Tablet servers.
-2.  **Meta-0 Tablet** has one row for each Meta-1 Tablet. Meta-0 table never gets split. BigTable stores the location of the Meta-0 Tablet in a Chubby file.
+| Level | Name | Content | Splitting |
+|-------|------|---------|-----------|
+| **Level 0** | Meta-0 Tablet | One row per Meta-1 Tablet | **Never splits** -- stored in a [Chubby](/docs/chubby/chubby-introduction) file |
+| **Level 1** | Meta-1 Tablets | One row per data Tablet | Can split across multiple Tablet servers |
+| **Level 2** | Data Tablets | Actual user data | Split automatically at ~100--200 MB |
 
 ![Metadata tablets](/img/75-1.png)
 
 _Metadata tablets_
 
-A BigTable client seeking the location of a Tablet starts the search by looking up a particular file in Chubby that is known to hold the location of the Meta-0 Tablet. This Meta-0 Tablet contains information about other metadata Tablets, which in turn contain the location of the actual data Tablets. With this scheme, the depth of the tree is limited to three. For efficiency, the client library caches Tablet locations and also prefetch metadata associated with other Tablets whenever it reads the METADATA table.
+### Lookup flow
+
+1. Client reads a **Chubby file** that holds the location of the Meta-0 Tablet.
+2. Meta-0 Tablet points to the appropriate Meta-1 Tablet.
+3. Meta-1 Tablet reveals the location of the target data Tablet.
+
+The tree depth is always **three** -- guaranteeing bounded lookup cost. The client library **caches** Tablet locations and **prefetches** nearby metadata entries to minimize round trips.
 
 ![Control and data flow in BigTable](/img/75-1.png)
 
 _Control and data flow in BigTable_
 
+:::tip[Interview angle]
+This three-level indirection is a classic pattern for scalable metadata lookup. Compare it to DNS (root -> TLD -> authoritative) or HDFS (NameNode -> block locations). The key insight: by caching aggressively at the client, most lookups avoid hitting the metadata hierarchy entirely. When asked "how would you locate a shard?", this is a strong answer pattern.
+:::
+
 ## Assigning Tablets
 
-A Tablet is assigned to only one Tablet server at any time. The master keeps track of the set of live Tablet servers and the mapping of Tablets to Tablet servers. The master also keeps track of any unassigned Tablets and assigns them to Tablet servers with sufficient room.
+Each Tablet is assigned to exactly one Tablet server at any time. The master tracks:
+- The set of **live Tablet servers**
+- The **Tablet-to-server mapping**
+- Any **unassigned Tablets**
 
-When a Tablet server starts, it creates and acquires an exclusive lock on a uniquely named file in Chubby's "servers" directory. This mechanism is used to tell the master that the Tablet server is alive. When the master is restarted by the Cluster Management System, the following things happen:
+### Tablet server registration
 
-1.  The master grabs a unique master lock in Chubby to prevent multiple master instantiations.
-2.  The master scans the Chubby's "servers" directory to find the live Tablet servers.
-3.  The master communicates with every live Tablet server to discover what Tablets are assigned to each server.
-4.  The master scans the METADATA table to learn the full set of Tablets. Whenever this scan encounters a Tablet that is not already assigned, the master adds the Tablet to the set of unassigned Tablets. Similarly, the master builds a set of unassigned Tablet servers, which are eligible for Tablet assignment. The master uses this information to assign the unassigned Tablets to appropriate Tablet servers.
+When a Tablet server starts, it creates a uniquely named file in Chubby's `servers` directory and acquires an **exclusive lock** on it. This signals to the master that the server is alive and ready.
+
+### Master startup sequence
+
+When the master restarts (via the Cluster Management System):
+
+| Step | Action |
+|------|--------|
+| 1 | Acquire a unique **master lock** in Chubby (prevents multiple masters -- [Split Brain](/docs/system-design-patterns/93-12-split-brain) protection) |
+| 2 | Scan Chubby's `servers` directory to discover live Tablet servers |
+| 3 | Query each live Tablet server to learn its current Tablet assignments |
+| 4 | Scan the METADATA table to find the full set of Tablets; assign any unassigned Tablets to servers with capacity |
 
 ## Monitoring Tablet servers
 
-As stated above, BigTable maintains a 'Servers' directory in Chubby, which contains one file for each live Tablet server. Whenever a new Tablet server comes online, it creates a new file in this directory to signal its availability and obtains an exclusive lock on this file. As long as a Tablet server retains the lock on its Chubby file, it is considered alive.
+BigTable uses Chubby's `servers` directory as a **service registry**. Each Tablet server holds an exclusive lock on its file in this directory.
 
-BigTable's master keeps monitoring the 'Servers' directory, and whenever it sees a new file in this directory, it knows that a new Tablet server has become available and is ready to be assigned Tablets. In addition to that, the master regularly checks the status of the lock. If the lock is lost, the master assumes that there is a problem either with the Tablet server or the Chubby. In such a case, the master tries to acquire the lock, and if it succeeds, it concludes that Chubby is working fine, and the Tablet server is having problems. The master, in this case, deletes the file and reassigns the tablets of the failing Tablet server. The deletion of the file works as a signal for the failing Tablet server to terminate itself and stop serving the Tablets.
+| Event | Master's response |
+|-------|-------------------|
+| **New file appears** in `servers` | A new Tablet server is available; assign Tablets to it |
+| **Lock is lost** on an existing file | Master tries to acquire the lock itself |
+| **Master acquires the lock** | Chubby is healthy; the Tablet server has failed. Master deletes the file and reassigns its Tablets |
+| **Master cannot acquire the lock** | Chubby itself may be having issues; master backs off |
 
-Whenever a Tablet server loses its lock on the file it has created in the “servers” directory, it stops serving its Tablets. It tries to acquire the lock again, and if it succeeds, it considers it a temporary network problem and starts serving the Tablets again. If the file gets deleted, then the Tablet server terminates itself to start afresh.
+When a Tablet server loses its lock:
+1. It stops serving Tablets immediately.
+2. It attempts to reacquire the lock (handles transient network issues).
+3. If the file has been deleted (by the master), the Tablet server terminates itself.
 
-## Load-balancing Tablet servers
+:::warning
+The master's lock-check mechanism is subtle. The master does not immediately assume a Tablet server is dead when its lock disappears -- it first verifies that Chubby itself is healthy by trying to acquire the lock. This prevents false positives during Chubby outages.
+:::
 
-As described above, the master is responsible for assigning Tablets to Tablet servers. The master keeps track of all available Tablet servers and maintains the list of Tablets that the cluster is supposed to serve. In addition to that, the master periodically asks Tablet servers about their current load. All this information gives the master a global view of the cluster and helps assign and load-balance Tablets.
+## Load balancing
+
+The master maintains a **global view** of the cluster:
+- Available Tablet servers and their current load
+- The full list of Tablets the cluster must serve
+
+Using this information, the master periodically rebalances Tablets across servers. This is conceptually similar to how [GFS](/docs/gfs/google-file-system-introduction) rebalances chunks across ChunkServers -- a centralized coordinator with a global view makes better placement decisions than decentralized approaches.

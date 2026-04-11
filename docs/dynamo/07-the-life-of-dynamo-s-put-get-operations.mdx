@@ -1,81 +1,88 @@
 ---
-title: 'The Life of Dynamo s put & get Operations'
+title: "The Life of Dynamo's put() & get() Operations"
 sidebar_position: 7
 ---
 
-Let’s learn how Dynamo handles get() and put() requests.
+Now that we understand the building blocks -- consistent hashing, replication, vector clocks -- let's trace how a real `put()` and `get()` request flows through the system.
 
-## Strategies for choosing the coordinator node
+## Choosing the coordinator node
 
-Dynamo clients can use one of the two strategies to choose a node for their `get()` and `put()` requests:
+When a client wants to read or write, it first needs to reach a **coordinator** -- the node that will manage the operation. Dynamo supports two strategies:
 
-- Clients can route their requests through a generic load balancer.
-- Clients can use a partition-aware client library that routes the requests to the appropriate coordinator nodes with lower latency.
-
-In the first case, the load balancer decides which way the request would be routed, while in the second strategy, the client selects the node to contact. Both approaches are beneficial in their own ways.
-
-In the first strategy, the client is unaware of the Dynamo ring, which helps scalability and makes Dynamo's architecture
-
-**loosely coupled**. However, in this case, since the load balancer can forward the request to any node in the ring, it is possible that the node it selects is not part of the preference list. This will result in an extra hop, as the request will then be forwarded to one of the nodes in the preference list by the intermediate node.
-
-The second strategy helps in achieving
-
-**lower latency**, as in this case, the client maintains a copy of the ring and forwards the request to an appropriate node from the preference list. Because of this option, Dynamo is also called a **zero-hop DHT**, as the client can directly contact the node that holds the required data. However, in this case, Dynamo does not have much control over the load distribution and request handling.
-
-:::info[loosly coupled]
-
-A system is considered loosely coupled if each of its components has no or minimal dependency on other components.
-
-:::
-
-:::info[Lower latency]
-
-Lower latency refers to the minimal delay in the processing of client requests over a network connection.
-
-:::
+| Strategy | How it works | Pros | Cons |
+|----------|-------------|------|------|
+| **Load balancer** | Client sends request to a generic load balancer, which forwards to any Dynamo node | Client is decoupled from ring topology (simpler client) | The selected node might not be on the preference list → extra hop |
+| **Partition-aware client** | Client maintains a copy of the ring and routes directly to the right node | Lower latency (zero-hop DHT) | Client must stay updated on ring changes; less control over load distribution |
 
 ![Image](/img/07-01.png)
 
-## Consistency protocol
+:::info[Zero-hop DHT]
+With a partition-aware client, Dynamo is called a "zero-hop DHT" -- the client contacts the correct node directly, without any intermediate routing. This is the fastest path but requires the client to track the ring state.
+:::
 
-Dynamo uses a consistency protocol similar to quorum systems. If is the minimum number of nodes that must participate in a successful read/write operation respectively:
+## The consistency protocol: N, R, W
 
-- Then yields a quorum-like system
-- A Common () configuration used by Dynamo is (3, 2, 2).
-  - (3, 3, 1): fast , slow , not very durable
-  - (3, 1, 3): fast , slow , durable
-- In this model, the latency of a `get()` (or `put()`) operation depends upon the slowest of the replicas. For this reason, and are usually configured to be less than to provide better latency.
-- In general, low values of and increase the risk of inconsistency, as write requests are deemed successful and returned to the clients even if a majority of replicas have not processed them. This also introduces a vulnerability window for durability when a write request is successfully returned to the client even though it has been persisted at only a small number of nodes.
-- For both Read and Write operations, the requests are forwarded to the first '' healthy nodes.
+Dynamo uses configurable quorum parameters:
 
-## 'put()' process
+| Parameter | Meaning |
+|-----------|---------|
+| **N** | Total number of replicas for each key |
+| **R** | Minimum number of nodes that must respond to a read |
+| **W** | Minimum number of nodes that must acknowledge a write |
 
-Dynamo's `put()` request will go through the following steps:
+The typical configuration is **(N=3, W=2, R=2)**, which gives:
+- **R + W > N** → guarantees overlap between read and write sets (strong consistency *if* you use strict quorum)
+- But remember: Dynamo uses **sloppy quorum**, so the R + W > N guarantee doesn't strictly hold
 
-1.  The coordinator generates a new data version and vector clock component.
-2.  Saves new data locally.
-3.  Sends the write request to highest-ranked healthy nodes from the preference list.
-4.  The `put()` operation is considered successful after receiving confirmation.
+Other configurations and their trade-offs:
 
-## 'get()' process
+| Config | Behavior |
+|--------|----------|
+| (3, 2, 2) | Balanced -- strong consistency with moderate latency |
+| (3, 3, 1) | Fast reads, slow writes, highly durable |
+| (3, 1, 3) | Fast writes, slow reads, less durable |
 
-Dynamo's `get()` request will go through the following steps:
+**Latency note:** The latency of any operation is determined by the **slowest** of the R (or W) nodes that must respond. This is why R and W are typically set less than N -- you don't want to wait for the slowest replica.
 
-1.  The coordinator requests the data version from highest-ranked healthy nodes from the preference list.
-2.  Waits until replies.
-3.  Coordinator handles causal data versions through a vector clock.
-4.  Returns all relevant data versions to the caller.
+## The put() process
 
-## Request handling through state machine
+1. The coordinator generates a **new vector clock** component for this write
+2. **Saves the data locally** (the coordinator is itself one of the N replicas)
+3. **Sends the write** to the top N-1 healthy nodes on the preference list
+4. Waits for **W-1 acknowledgments** (it already counts itself as one)
+5. Returns success to the client
 
-Each client request results in creating a state machine on the node that received the client request. The state machine contains all the logic for identifying the nodes responsible for a key, sending the requests, waiting for responses, potentially doing retries, processing the replies, and packaging the response for the client. Each state machine instance handles exactly one client request. For example, a read operation implements the following state machine:
+## The get() process
 
-1.  Send read requests to the nodes.
-2.  Wait for the minimum number of required responses.
-3.  If too few replies were received within a given time limit, fail the request.
-4.  Otherwise, gather all the data versions and determine the ones to be returned.
-5.  If versioning is enabled, perform syntactic reconciliation and generate an opaque write context that contains the vector clock that subsumes all the remaining versions.
+1. The coordinator sends read requests to the **top N healthy nodes** on the preference list
+2. Waits for **R responses**
+3. If all responses have the same vector clock → return the data
+4. If responses have **conflicting versions** → return all versions to the client with their vector clocks for reconciliation
+5. **Triggers [read repair](/docs/system-design-patterns/100-19-read-repair)** in the background if any node returned stale data
 
-After the read response has been returned to the caller, the state machine waits for a short period to receive any outstanding responses. If stale versions were returned in any of the responses, the coordinator updates those nodes with the latest version. This process is called **Read Repair** because it repairs replicas that have missed a recent update.
+## Under the hood: the state machine
 
-As stated above, `put()` requests are coordinated by one of the top nodes in the preference list. Although it is always desirable to have the first node among the top to coordinate the writes, thereby serializing all writes at a single location, this approach has led to uneven load distribution for Dynamo. This is because the request load is not uniformly distributed across objects. To counter this, any of the top nodes in the preference list is allowed to coordinate the writes. In particular, since each write operation usually follows a read operation, the coordinator for a write operation is chosen to be the node that replied fastest to the previous read operation, which is stored in the request's context information. This optimization enables Dynamo to pick the node that has the data that was read by the preceding read operation, thereby increasing the chances of getting "**read-your-writes**" consistency.
+Each client request creates a **state machine** on the coordinator node. This state machine handles the complete lifecycle:
+
+1. Identify the responsible nodes for the key
+2. Send requests to those nodes
+3. Wait for the minimum required responses (with timeout)
+4. If too few replies → fail the request
+5. Gather all data versions, perform reconciliation
+6. Package and return the response to the client
+7. **After returning**: wait briefly for any late responses, then trigger **read repair** on any nodes that returned stale data
+
+## The "read-your-writes" optimization
+
+A subtle but important detail: when a `put()` follows a `get()`, the coordinator for the write is chosen as **the node that responded fastest to the preceding read**. This node likely already has the data in its cache, which increases the chance that the client will see their own write on a subsequent read ("read-your-writes" consistency).
+
+:::tip[What could go wrong?]
+- **All N nodes are down**: Write fails entirely. This is extremely rare with N=3 and geographic distribution, but it's the availability limit.
+- **Fewer than W nodes respond within timeout**: Write fails. Increasing W improves durability but increases the chance of this failure.
+- **Network partition during write**: Sloppy quorum kicks in -- writes go to healthy non-designated nodes. Conflicting versions may emerge, resolved by vector clocks on the next read.
+- **Vector clock grows too large**: Dynamo truncates it, potentially losing causal information. A known weakness.
+:::
+
+:::tip[Interview angle]
+When explaining Dynamo's request flow, emphasize the sequence: hash the key → find coordinator → replicate to N nodes → wait for W/R acknowledgments → handle conflicts via vector clocks → trigger read repair. This shows you understand the complete end-to-end flow, not just individual components.
+:::

@@ -3,23 +3,42 @@ title: 'Anatomy of a Read Operation'
 sidebar_position: 61
 ---
 
-HDFS read process can be outlined as follows:
+When a client reads a file from HDFS, the data never passes through the NameNode. The NameNode only tells the client *where* the blocks are -- the actual bytes flow directly from DataNodes to the client. This separation of metadata and data paths is fundamental to HDFS's throughput.
 
-1.  When a file is opened for reading, HDFS client initiates a read request, by calling the `open()` method of the `Distributed FileSystem` object. The client specifies the file name, start offset, and the read range length.
-2.  The `Distributed FileSystem` object calculates what blocks need to be read based on the given offset and range length, and requests the locations of the blocks from the NameNode.
-3.  NameNode has metadata for all blocks' locations. It provides the client a list of blocks and the locations of each block replica. As the blocks are replicated, NameNode finds the closest replica to the client when providing a particular block's location. The closest locality of each block is determined as follows:
-    - If a required block is within the same node as the client, it is preferred.
-    - Then, the block in the same rack as the client is preferred.
-    - Finally, an off-rack block is read.
-4.  After getting the block locations, the client calls the `read()` method of `FSData InputStream`, which takes care of all the interactions with the DataNodes. In step 4 in the below diagram, once the client invokes the `read()` method, the input stream object establishes a connection with the closest DataNode with the first block of the file.
-5.  The data is read in the form of streams. As the data is streamed, it is passed to the requesting application. Hence, the block does not have to be transferred in its entirety before the client application starts processing it.
-6.  Once the `FSData InputStream` receives all data of a block, it closes the connection and moves on to connect the DataNode for the next block. It repeats this process until it finishes reading all the required blocks of the file.
-7.  Once the client finishes reading all the required blocks, it calls the `close()` method of the input stream object.
+## Read flow step by step
+
+| Step | What happens |
+|------|-------------|
+| 1 | Client calls `open()` on the `Distributed FileSystem` object, specifying the file name, start offset, and read range length |
+| 2 | The `Distributed FileSystem` object calculates which blocks cover the requested range and asks the NameNode for their locations |
+| 3 | NameNode returns a list of blocks with replica locations, **sorted by proximity** to the client |
+| 4 | Client calls `read()` on `FSData InputStream`, which connects to the **closest DataNode** holding the first block |
+| 5 | Data streams to the client -- the application can start processing before the entire block arrives |
+| 6 | After finishing one block, `FSData InputStream` closes that connection and opens a new one to the closest DataNode for the next block |
+| 7 | After all required blocks are read, the client calls `close()` |
+
+The NameNode sorts replica locations using the same topology-aware distance metric described in the [deep dive](/docs/hdfs/deep-dive):
+
+| Locality level | Priority |
+|---------------|----------|
+| Same node as client | Highest -- data is already local |
+| Same rack as client | Medium -- intra-rack bandwidth is high |
+| Different rack | Lowest -- cross-rack links are shared |
 
 ![The anatomy of a read operation](/img/61-1.png)
 
 _The anatomy of a read operation_
 
-## Short circuit read
+:::tip[Interview angle]
+The key insight in HDFS reads is **data locality**. The NameNode knows which DataNodes hold each block, so it directs the client to the nearest replica. In MapReduce, the scheduler exploits this by placing map tasks on nodes that already hold the input data, eliminating network transfers entirely. This is the same principle GFS uses -- separate the metadata path (master) from the data path (chunkservers) to avoid bottlenecking the master.
+:::
 
-As we saw above, the client reads the data directly from DataNode. The client uses TCP sockets for this. If the data and the client are on the same machine, HDFS can directly read the file bypassing the DataNode. This scheme is called short circuit read and is quite efficient as it reduces overhead and other processing resources.
+:::warning
+The NameNode is consulted only for block locations, not for the data itself. If you mistakenly describe the NameNode as a data proxy in an interview, it signals a fundamental misunderstanding of the architecture.
+:::
+
+## Short-circuit read
+
+When the client and the data happen to reside on the **same machine**, HDFS can bypass the DataNode entirely. Instead of routing through TCP sockets and the DataNode process, the client reads the block file directly from the local file system. This optimization -- called **short-circuit read** -- eliminates serialization overhead, context switches, and network stack processing.
+
+Short-circuit reads matter in practice because MapReduce schedulers actively try to co-locate tasks with their input data. When locality scheduling succeeds, short-circuit reads deliver the best possible read performance.

@@ -3,67 +3,90 @@ title: 'BigTable Data Model'
 sidebar_position: 69
 ---
 
-This lesson explains how BigTable models its data.
+How do you organize petabytes of structured data so that any cell is accessible with a single lookup? Traditional relational databases use a two-dimensional model -- row ID plus column name. BigTable adds two more dimensions: **column families** and **timestamps**. This four-dimensional design is what makes BigTable a sparse, distributed, persistent, multidimensional, sorted map.
 
-In simple terms, BigTable can be characterized as a sparse, distributed, persistent, multidimensional, sorted map. Let’s dig deeper to understand each of these characteristics of BigTable.
+## Two dimensions vs. four dimensions
 
-Traditional DBs have a two-dimensional layout of the data, where each cell value is identified by the '**Row ID**' and '**Column Name**':
+Traditional databases identify every cell by its row ID and column name:
 
 ![Two-dimensional layout of a traditional database](/img/69-1.png)
 
 _Two-dimensional layout of a traditional database_
 
-BigTable has a **four-dimensional data model**. The four dimensions are:
+BigTable's **four-dimensional data model** uses:
 
-1.  Row Key: Uniquely identifies a row
-2.  Column Family: Represents a group of columns
-3.  Column Name: Uniquely identifies a column
-4.  Timestamp: Each column cell can have different versions of a value, each identified by a timestamp
+| Dimension | Purpose |
+|-----------|---------|
+| **Row key** | Uniquely identifies a row (arbitrary string, up to 64 KB) |
+| **Column family** | Groups related columns together |
+| **Column qualifier** | Identifies a specific column within a family |
+| **Timestamp** | Versions each cell value (64-bit, real time or client-assigned) |
 
 ![BigTable's four-dimensional data model](/img/69-2.png)
 
 _BigTable's four-dimensional data model_
 
-The data is indexed (or sorted) by row key, column key, and a timestamp. Therefore, to access a cell's contents, we need values for all of them. If no timestamp is specified, BigTable retrieves the most recent version.
+Data is indexed by row key, column key, and timestamp. Accessing a cell requires all three:
 
 > **(** `row_key`: string, `column_name`: string, `timestamp`: int64 **)** → **cell contents** (string)
 
+If no timestamp is specified, BigTable returns the most recent version.
+
+:::tip[Interview angle]
+When asked "How does BigTable's data model differ from a relational database?", emphasize three things: (1) the model is **sparse** -- empty columns consume no storage, (2) every cell is **versioned** via timestamps, and (3) there are **no secondary indexes** -- the row key is the only index, so row key design is critical.
+:::
+
 ## Rows
 
-Each row in the table has an associated row key that is an arbitrary string of up to 64 kilobytes in size (although most keys are significantly smaller):
+- Each row is uniquely identified by its row key (an arbitrary string, typically much smaller than the 64 KB max).
+- **Single-row atomicity**: all reads and writes under one row key are atomic. Atomicity across rows is *not* guaranteed -- one row update can succeed while another fails.
+- The only index is the row key. There are no secondary indexes, which means row key design drives query performance.
 
-- Each row is uniquely identified by the 'row key.'
-- Each 'row key' is internally represented as a string.
-- Every read or write of data under a single row is atomic. This also means that atomicity across rows is not guaranteed, e.g., when updating two rows, one might succeed, and the other might fail.
-- Each table's data is only indexed by row key, column key, and timestamp. There are no secondary indices.
-
-A **column** is a key-value pair where the key is represented as 'column key' and the value as 'column value.'
+A **column** is a key-value pair: the key is the column key, the value is the cell content.
 
 ## Column families
 
-Column keys are grouped into sets called column families. All data stored in a column family is usually of the same type. The number of distinct column families in a table should be small (in the hundreds at maximum), and families should rarely change during operation. Access control as well as both disk and memory accounting are performed at the column-family level.
+Column keys are grouped into **column families**. All data in a family is typically the same type. BigTable enforces access control and tracks disk/memory usage at the column-family level.
 
-The following figure shows a single row from a table. The row key is `294`, and there are two column families: `personal_info` and `work_info`, with three columns under the `personal_info` column family.
+The following figure shows row `294` with two column families (`personal_info` and `work_info`) and three columns under `personal_info`:
 
 ![Column families](/img/69-3.png)
 
 _Column families_
 
-- Column family format: `family:optional qualifier`
-- All rows have the same set of column families.
-- BigTable can retrieve data from the same column family efficiently.
-- Short Column family names are better as names are included in the data transfer.
+| Rule | Detail |
+|------|--------|
+| Format | `family:optional_qualifier` |
+| Count | Small number per table (hundreds at most); rarely change after creation |
+| Uniformity | All rows share the same set of column families |
+| Efficiency | BigTable retrieves data from a single column family efficiently |
+| Naming | Short names are better -- family names travel with every data transfer |
+
+:::warning
+Column families must be declared before writing data, and changing them in production is expensive. Treat column families as schema and column qualifiers as dynamic data.
+:::
 
 ## Columns
 
-- Columns are units within a column family.
-- A BigTable may have an unbounded number of columns.
-- New columns can be added on the fly.
-- Short column names are better as names are passed in each data transfer, e.g., `ColumnFamily:ColumnName` => `Work:Dept`
-- As mentioned above, BigTable is quite suitable for **sparse data**. This is because empty columns are not stored.
+- Columns exist within a column family.
+- A table can have an **unbounded** number of columns -- new columns can appear on the fly.
+- Short column names reduce transfer overhead (format: `ColumnFamily:ColumnName`, e.g., `Work:Dept`).
+- Empty columns are not stored, making BigTable well-suited for **sparse data**.
 
 ## Timestamps
 
-Each column cell can contain multiple versions of the content. For example, as we saw in the earlier example, we may have several timestamped versions of an employee's email. A 64-bit timestamp identifies each version that either represents real time or a custom value assigned by the client. While reading, if no timestamp is specified, BigTable returns the most recent version. If the client specifies a timestamp, the latest version that is earlier than the specified timestamp is returned.
+Each cell can hold multiple versions of a value. A 64-bit timestamp identifies each version -- either real time or a custom value assigned by the client.
 
-BigTable supports two per-column-family settings to garbage-collect cell versions automatically. The client can specify that only the last 'n' versions of a cell be kept, or that only new-enough versions be kept (e.g., only keep values that were written in the previous seven days).
+- **Read without timestamp**: returns the most recent version.
+- **Read with timestamp**: returns the latest version at or before the specified timestamp.
+
+BigTable supports two per-column-family garbage-collection policies for automatic version cleanup:
+
+| Policy | Behavior |
+|--------|----------|
+| **Keep last N** | Retain only the N most recent versions |
+| **Keep by age** | Retain only versions newer than a threshold (e.g., last 7 days) |
+
+:::tip[Interview angle]
+Versioning via timestamps is a BigTable concept that directly influenced Cassandra and HBase. In an interview, connect this to the broader pattern: storing multiple versions avoids the need for locks during reads, since readers always see a consistent snapshot. This is the same principle behind MVCC in traditional databases.
+:::

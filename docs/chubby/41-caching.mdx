@@ -3,35 +3,55 @@ title: 'Caching'
 sidebar_position: 41
 ---
 
-Let's learn how Chubby implements its cache.
+Chubby's read-to-write ratio is heavily skewed toward reads. Without caching, every read would hit the master -- and at Google's scale (90,000+ clients per cell), that would be unsustainable. Chubby's caching strategy must deliver performance while maintaining **strict consistency** -- a much harder problem than caching in eventually consistent systems.
 
-## Chubby cache
+## What gets cached?
 
-In Chubby, caching plays an important role, as read requests greatly outnumber write requests. To reduce read traffic, Chubby clients cache file contents, node metadata, and information on open handles in a consistent, write-through cache in the client's memory. Because of this caching, Chubby must maintain consistency between a file and a cache as well as between the different replicas of the file. Chubby clients maintain their cache by a lease mechanism and flush the cache when the lease expires.
+Chubby clients maintain a **consistent, write-through cache** in the client's memory. The cache holds:
 
-## Cache invalidation
+| Cached item | Benefit |
+|-------------|---------|
+| **File contents** | Avoids repeated reads of rarely-changing config files |
+| **Node metadata** | Saves round trips for ACL checks, generation numbers |
+| **Open handles** | Subsequent `Open()` calls for previously-opened files skip the master |
+| **Absence of files** | Prevents repeated lookups for files that don't exist |
 
-Below is the protocol for invalidating the cache when file data or metadata is changed:
+Cache entries are governed by a [lease](/docs/system-design-patterns/89-8-lease) mechanism -- when the lease expires, the cache is flushed.
 
-- Master receives a request to change file contents or node metadata.
-- Master blocks modification and sends cache invalidations to all clients who have cached it. For this, the master must maintain a list of each client's cache contents.
-- For efficiency, the invalidation requests are piggybacked onto KeepAlive replies from the master.
-- Clients receive the invalidation signal, flushes the cache, and sends an acknowledgment to the master with its next KeepAlive call.
-- Once acknowledgments are received from each active client, the master proceeds with the modification. The master updates its local database and sends an update request to the replicas.
-- After receiving acknowledgments from the majority of replicas in the cell, the master sends an acknowledgment to the client who initiated the write.
+## Cache invalidation protocol
+
+When a write arrives, Chubby must invalidate every client's cached copy **before** applying the change. The protocol:
+
+1. Master receives a request to modify file contents or node metadata.
+2. Master **blocks the modification** and sends cache invalidation messages to all clients that have cached the affected data. (The master maintains a list of each client's cache contents.)
+3. Invalidations are **piggybacked onto KeepAlive replies** for efficiency.
+4. Each client flushes the cached entry and acknowledges the invalidation in its next KeepAlive call.
+5. Once **all active clients** acknowledge, the master applies the modification to its local database.
+6. The master replicates the update to other replicas via Paxos ([quorum](/docs/system-design-patterns/84-3-quorum) acknowledgment required).
+7. After majority acknowledgment from replicas, the master confirms the write to the originating client.
 
 ![Cache invalidation](/img/41-01.png)
 
 _Cache invalidation_
 
-**Question**: While the master is waiting for acknowledgments, are other clients allowed to read the file?
+:::tip[Interview angle]
+Chubby's invalidation protocol is a textbook example of **write-through, invalidate-on-write caching** in a distributed system. The key insight: the master blocks the write until all cached copies are invalidated. This guarantees linearizability but adds write latency. In interviews, contrast this with eventually consistent caches (like Dynamo) where writes proceed immediately but readers may see stale data.
+:::
 
-**Answer**: During the time the master is waiting for the acknowledgments from clients, the file is treated as 'uncachable.' This means that the clients can still read the file but will not cache it. This approach ensures that reads always get processed without any delay. This is useful because reads outnumber writes.
+## Common questions
 
-**Question**: Are clients allowed to cache locks? If yes, how is it used?
+**Q: Can clients read files while the master waits for invalidation acknowledgments?**
 
-**Answer**: Chubby allows its clients to cache locks, which means the client can hold locks longer than necessary, hoping that they can be used again by the same client.
+Yes. During the invalidation window, the file is marked **uncacheable**. Clients can still read it (the read goes directly to the master) but will not cache the result. This ensures reads are never blocked -- important because reads vastly outnumber writes.
 
-**Question**: Are clients allowed to cache open handles?
+**Q: Can clients cache locks?**
 
-**Answer**: Chubby allows its clients to cache open handles. This way, if a client tries to open a file it has opened previously, only the first `open()` call goes to the master.
+Yes. A client may hold a lock longer than strictly necessary, anticipating reuse. This avoids redundant lock acquisition round trips.
+
+**Q: Can clients cache open handles?**
+
+Yes. If a client re-opens a previously opened file, only the first `Open()` call reaches the master. Subsequent opens are served from the handle cache.
+
+:::warning
+The invalidation protocol means **write latency scales with the number of caching clients**. A file cached by thousands of clients will take longer to update than one cached by ten. This is acceptable because Chubby is designed for rarely-changing data. If you find yourself writing frequently to Chubby, you are misusing the service -- consider [Kafka](/docs/kafka/kafka-introduction) or a database instead.
+:::

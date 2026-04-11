@@ -3,73 +3,89 @@ title: 'Design Rationale'
 sidebar_position: 35
 ---
 
-Let's explore the rationale behind Chubby's architecture.
+Why build a centralized lock *service* instead of shipping a Paxos library that every application embeds? Why coarse-grained locks instead of fine-grained? Why advisory instead of mandatory? Each of these decisions reflects a deliberate trade-off -- and understanding them is more useful in interviews than memorizing the API.
 
-Before we jump into further details and working of Chubby, it is important to know the logic behind certain design decisions. These learnings can be applied to other problems of similar nature.
+## Why a lock service instead of a consensus library?
 
-## Why was Chubby built as a service?
+| Concern | Consensus library | Lock service (Chubby) |
+|---------|-------------------|----------------------|
+| **Adoption curve** | Every team must understand and integrate Paxos | Teams call `Acquire()` / `Release()` -- familiar lock semantics |
+| **Retrofit cost** | Requires restructuring existing servers to participate in a protocol | Adding leader election takes a few lines of code |
+| **Quorum management** | Each application must maintain its own set of replicas | Chubby provides a shared electorate -- clients need no quorum of their own |
+| **Event broadcast** | Applications must build their own notification system | Chubby's built-in event mechanism notifies clients of master changes, lock updates, etc. |
 
-Let's first understand the reason behind building a service instead of having a client library that only provides Paxos distributed consensus. A lock service has some clear advantages over a client library:
+The net effect: a centralized service absorbs complexity that would otherwise be duplicated across every application.
 
-- **Development becomes easy:** Sometimes high availability is not planned in the early phases of development. Systems start as a prototype with little load and lose availability guarantees. As a service matures and gains more clients, availability becomes important; replication and primary election are then added to design. While this could be done with a library that provides distributed consensus, a lock server makes it easier to maintain the existing program structure and communication patterns. For example, electing a leader requires adding just a few lines of code. This technique is easier than making existing servers participate in a consensus protocol, especially if compatibility must be maintained during a transition period.
-- **Lock-based interface is developer-friendly:** Programmers are generally familiar with locks. It is much easier to simply use a lock service in a distributed system than getting involved in managing Paxos protocol state locally, e.g., `Acquire()`, `TryAcquire()`, `Release()`.
-- **Provide quorum & replica management:** Distributed consensus algorithms need a quorum to make a decision, so several replicas are used for high availability. One can view the lock service as a way of providing a generic electorate that allows a client application to make decisions correctly when less than a majority of its own members are up. Without such support from a service, each application needs to have and manage its own quorum of servers.
-- **Broadcast functionality:** Clients and replicas of a replicated service may wish to know when the service's master changes; this requires an event notification mechanism. Such a mechanism is easy to build if there is a central service in the system.
-
-The arguments above clearly show that building and maintaining a central locking service abstracts away and takes care of a lot of complex problems from client applications.
+:::tip[Interview angle]
+"Why not just use a Paxos library?" is a common follow-up when you mention Chubby or ZooKeeper. The strongest answer: most teams don't need consensus primitives -- they need the *outcomes* of consensus (leader election, config storage, naming). A service wraps the hard part and exposes simple operations.
+:::
 
 ## Why coarse-grained locks?
 
-Chubby locks usage is not expected to be
+Chubby locks are meant to be held for **minutes, hours, or days** -- not milliseconds. Think leader election, not row-level locking.
 
-**fine-grained** i.e., these locks should not be used in situations where the locks are held for a short period of time (e.g., seconds or less). When electing a leader, for example, Chubby locks will be ideal, since this isn't a frequent event. Following are some main reasons why Chubby decided to only support coarse-grained locks:
+| Benefit | Explanation |
+|---------|-------------|
+| **Less load on the server** | Lock acquisition rate is far lower than transaction rate |
+| **Tolerates brief outages** | Clients holding coarse-grained locks are not significantly delayed by temporary server unavailability |
+| **Fewer servers needed** | A modest number of lock servers can serve many clients |
 
-- **Less load on lock server:** Coarse-grained locks impose far less load on the server as the lock acquisition rate is a lot less than the client's transaction rate.
-- **Survive server failures:** As coarse-grained locks are acquired rarely, clients are not significantly delayed by the temporary unavailability of the lock server. With fine-grained locks, even a brief unavailability of a lock server would cause many clients to stall.
-- **Fewer lock servers are needed:** Coarse-grained locks allow many clients to be adequately served by a modest number of lock servers with somewhat lower availability.
-
-:::info[fine grained]
-
-A coarse-grained lock refers to a single lock on a large set of data like a file or a database table. Whereas fine-grained locks are held on a smaller set of data like a table row. Generally, coarse-grained locks are held for long periods of time like hours or days, contrary to fine-grained locks that are held for shorter periods of time like seconds.
-
+:::info[Coarse vs. fine-grained locks]
+**Coarse-grained**: one lock on a large resource (file, database table). Held for long periods.
+**Fine-grained**: locks on small resources (row, record). Held for milliseconds. Chubby is **not** designed for fine-grained use -- even brief unavailability would stall many clients.
 :::
 
 ## Why advisory locks?
 
-Chubby locks are advisory, which means it is up to the application to honor the lock. Chubby doesn't make locked objects inaccessible to clients not holding their locks. It is more like record keeping and allows the lock requester to discover that lock is held. Holding a specific lock is neither necessary to access the file, nor prevents others from doing so.
+Chubby locks are **advisory**: holding a lock is neither required to access a file, nor does it prevent others from doing so. It is record-keeping that lets lock holders discover contention.
 
-Other types of locks are mandatory locks, which make objects inaccessible to clients not holding the lock. Chubby gave following reasons for not having mandatory locks:
+The alternative -- **mandatory locks** -- would make locked objects inaccessible to non-holders. Chubby rejected mandatory locks for three reasons:
 
-- To enforce mandatory locking on resources implemented by other services would require more extensive modification of these services.
-- Mandatory locks prevent users from accessing a locked file for debugging or administrative purposes. If a file must be accessed, an entire application would need to be shut down or rebooted to break the mandatory lock.
-- Generally, a good developer practice is to write assertions such as `assert("Lock X is held")`, so mandatory locks bring only little benefit anyway.
+1. **Integration cost**: enforcing mandatory locking on resources managed by other services would require extensive modifications to those services.
+2. **Debugging impact**: mandatory locks prevent administrators from accessing locked files. Breaking the lock requires restarting the entire application.
+3. **Limited benefit**: good practice already includes assertions like `assert("Lock X is held")`, so mandatory enforcement adds little safety.
 
-## Why Chubby needs storage?
+:::warning
+Advisory locks only work when **all participants cooperate**. A single misbehaving client that ignores lock state can cause data corruption. In interviews, mention this trade-off: advisory locks are simpler to integrate but rely on application-level discipline.
+:::
 
-Chubby's storage is important as client applications may need to advertise Chubby's results with others. For example, an application needs to store some info to:
+## Why does Chubby need storage?
 
-- Advertise its selected primary (leader election use case)
-- Resolve aliases to absolute addresses (naming service use case)
-- Announce the scheme after repartitioning of data.
+Clients often need to **advertise the results** of coordination to others:
 
-Not having a separate service for sharing the results reduces the number of servers that clients depend on. Chubby's storage requirements are really simple. i.e., store a small amount of data (KBs) and limited operation support (i.e., create/delete).
+- Publish the identity of an elected leader (leader election)
+- Map aliases to absolute addresses (naming service -- replacing DNS)
+- Announce data repartitioning schemes
 
-## Why does Chubby export a Unix-like file system interface?
+Bundling storage into the coordination service means clients depend on fewer external systems. Chubby's storage needs are intentionally minimal: small objects (kilobytes) with simple create/delete semantics. For anything larger, use [GFS](/docs/gfs/google-file-system-introduction) or [BigTable](/docs/bigtable/bigtable-introduction).
 
-Recall that Chubby exports a file system interface similar to Unix but simpler. It consists of a strict tree of files and directories in the usual way, with name components separated by slashes.
+## Why a Unix-like file system interface?
 
-**File format:** `/ls/cell/remainder-path`
+Chubby exposes a path hierarchy (`/ls/cell/remainder-path`) that looks like a file system because:
 
-The main reason why Chubby's naming structure resembles a file system to make it available to applications both with its own specialized API, and via interfaces used by our other file systems, such as the Google File System. This significantly reduced the effort needed to write basic browsing and namespace manipulation tools, and reduced the need to educate casual Chubby users. However, only a very limited number of operations can be performed on these files, e.g., Create, Delete, etc.
+- It integrates naturally with existing tools built for [GFS](/docs/gfs/google-file-system-introduction) and other file systems
+- Browsing and namespace manipulation work with standard utilities
+- Casual users need minimal training
+
+Only a very limited set of operations is supported (create, delete, read, write) -- this is not a general-purpose file system.
 
 ![Breaking down Chubby paths](/img/35-01.png)
 
 _Breaking down Chubby paths_
 
-## Chubby in terms of CAP theorem
+## Chubby and the CAP theorem
 
-As proved by [CAP theorem](/docs/system-design-patterns/97-16-cap-theorem), no application can be highly available, strongly consistent, and partition tolerant at the same time. Since Chubby guarantees strong consistency by ensuring that all read and write requests go through the master, technically, we can categories Chubby as a **CP** system.
+Per the [CAP theorem](/docs/system-design-patterns/97-16-cap-theorem), Chubby is a **CP system**: it guarantees strong consistency (all reads and writes go through the master) and partition tolerance, but sacrifices availability during network partitions.
 
-Chubby's architecture is based on a master-backup design which ensures strong consistency. If the master dies, Chubyy chooses a new master from the backup servers. Chubby continues to operate as long as no more than half of the servers fail, and it is guaranteed to make progress whenever the network is reliable. If the Chubby servers experience network partitioning, the service will become unavailable.
+| Scenario | Behavior |
+|----------|----------|
+| **Stable master, no partitions** | Very high availability -- common case at Google |
+| **Master fails** | New master elected from replicas; service briefly unavailable |
+| **Network partition** | Service becomes unavailable (consistency is never sacrificed) |
+| **More than half the replicas fail** | Service stops operating |
 
-On the other hand, Chubby is optimized for the case where there is a stable master server, and there are no partitions. In this case, it delivers a very high degree of availability. So, overall, Chubby provides guaranteed consistency and a very high level of availability in the common case.
+Under [PACELC](/docs/system-design-patterns/98-17-pacelc-theorem), Chubby is **PC/EC**: it chooses consistency in both partition and normal scenarios.
+
+:::tip[Interview angle]
+When classifying any system under CAP, state the trade-off precisely: "Chubby chooses CP because its primary use cases (leader election, distributed locking) require linearizable consistency -- serving stale data would be worse than being temporarily unavailable."
+:::

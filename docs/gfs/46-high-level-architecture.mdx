@@ -3,60 +3,69 @@ title: 'High-level Architecture'
 sidebar_position: 46
 ---
 
-A GFS cluster consists of a single master and multiple ChunkServers and is accessed by multiple clients.
+How do you store a multi-terabyte file across thousands of commodity machines that are constantly failing? GFS answers this with a three-component architecture: a single **master**, many **ChunkServers**, and **clients** that talk to both.
 
 ## Chunks
 
-As files stored in GFS tend to be very large, GFS breaks files into multiple fixed-size chunks where each chunk is 64 megabytes in size.
+GFS splits every file into fixed-size **chunks** of 64MB. This is orders of magnitude larger than a typical filesystem block (4KB), and the choice is deliberate -- large chunks mean fewer chunks per file, less metadata, and fewer round-trips to the master.
 
-## Chunk handle
+## Chunk handles
 
-Each chunk is identified by an immutable and globally unique 64-bit ID number called chunk handle. This allows for unique chunks. If each chunk is 64 MB, total storage space would be more than exa-bytes.
+Each chunk gets an immutable, globally unique **64-bit chunk handle** assigned by the master at creation time. With 64-bit IDs and 64MB chunks, the address space can reference more than an exabyte of data.
 
-As files are split into chunks, therefore, the job of GFS is to provide a mapping from files to chunks, and then to support standard operations on files, mapping down to operations on individual chunks.
+Because files are split into chunks, GFS's core job is maintaining a mapping from files to chunks and translating file operations into operations on individual chunks.
 
-## Cluster
+## Cluster topology
 
-GFS is organized into a simple network of computers called a cluster. All GFS clusters contain three kinds of entities:
+A GFS cluster contains exactly three kinds of entities:
 
-1.  A single master server
-2.  Multiple ChunkServers
-3.  Many clients
-
-The master stores all metadata about the system, while the ChunkServers store the real file data.
+| Component | Count | Responsibility |
+|-----------|-------|---------------|
+| **Master** | 1 | Stores all metadata -- namespace, file-to-chunk mappings, chunk locations, access control |
+| **ChunkServers** | Many | Store chunks as regular Linux files on local disks; serve read/write requests |
+| **Clients** | Many | Application-linked library that coordinates with master (metadata) and ChunkServers (data) |
 
 ![GFS high-level architecture](/img/46-1.png)
 
 GFS high-level architecture
 
-## ChunkServer
+:::tip[Interview angle]
+The separation of **control flow** (client to master) from **data flow** (client to ChunkServer) is the single most important architectural decision in GFS. It keeps the master lightweight and prevents it from becoming a bandwidth bottleneck. When you design any distributed storage system in an interview, call out this separation explicitly.
+:::
 
-ChunkServers store chunks on local disks as regular Linux files and read or write chunk data specified by a chunk handle and byte-range.
+## ChunkServers
 
-For reliability, each chunk is replicated to multiple ChunkServers. By default, GFS stores three replicas, though different replication factors can be specified on a per-file basis.
+ChunkServers store chunks on local disks as plain Linux files and handle reads/writes specified by chunk handle and byte range. For reliability, each chunk is replicated to multiple ChunkServers -- **three replicas by default**, though per-file replication factors are configurable.
 
 ![Chunk replication](/img/46-2.png)
 
 _Chunk replication_
 
+:::warning
+Don't confuse chunk replication with erasure coding. GFS uses **full replication** (3 complete copies), which triples storage cost but keeps the read/recovery path simple. Erasure coding reduces overhead but adds computational complexity -- a tradeoff GFS deliberately avoided to optimize for sequential throughput over storage efficiency.
+:::
+
 ## Master
 
-Master server is the coordinator of a GFS cluster and is responsible for keeping track of filesystem metadata:
+The master coordinates the entire cluster. Its responsibilities include:
 
-1.  The metadata stored at the master includes:
-    - Name and directory of each file
-    - Mapping of each file to its chunks
-    - Current locations of chunks
-    - Access control information
-2.  The master also controls system-wide activities such as chunk lease management (locks on chunks with expiration), garbage collection of orphaned chunks, and chunk migration between ChunkServers. Master assigns chunk-handle to chunks at the time of chunk creation.
-3.  The master periodically communicates with each ChunkServer in HeartBeat messages to give it instructions and collect its state.
-4.  For performance and fast random access, all metadata is stored in the master's main memory. This includes the entire filesystem namespace as well as all the name-to-chunk mappings.
-5.  For fault tolerance and to handle a master crash, all metadata changes are written to the disk onto an operation log. This operation log is also replicated onto remote machines. The operation log is similar to a journal. Every operation to the file system is logged into this file.
-6.  The master is a single point of failure, hence, it replicates its data onto several remote machines so that the master can be readily restored on failure.
-7.  The benefit of having a single, centralized master is that it has a global view of the file system, and hence, it can make optimum management decisions, for example, related to chunk placement.
+1. **Metadata management** -- file/directory names, file-to-chunk mappings, chunk locations, and access control
+2. **System-wide coordination** -- [chunk lease](/docs/system-design-patterns/89-8-lease) management, garbage collection of orphaned chunks, and chunk migration between ChunkServers
+3. **Health monitoring** -- periodic [HeartBeat](/docs/system-design-patterns/90-9-heartbeat) exchanges with every ChunkServer to collect state and issue instructions
+4. **In-memory metadata** -- the entire namespace and all mappings live in main memory for fast random access
+5. **Durability via operation log** -- all metadata changes are written to a persistent [write-ahead log](/docs/system-design-patterns/86-5-write-ahead-log), replicated to remote machines. On crash recovery, the master replays this log to reconstruct state
+6. **Fault tolerance** -- the master replicates its state to remote machines so it can be restored quickly after failure
+7. **Global optimization** -- a single centralized master has a global view, enabling optimal decisions about chunk placement and load balancing
 
 ## Client
 
-Client is an entity that makes a read or write request to GFS. GFS client library is linked into each application that uses GFS. This library communicates with the master for all metadata-related operations like creating or deleting files, looking up files, etc. To read or write data, the client interacts directly with the ChunkServers that hold the data.
+The GFS client library links into every application that uses GFS. It handles metadata operations (create, delete, lookup) by talking to the master, and data operations (read, write) by talking directly to ChunkServers.
 
-Neither the client nor the ChunkServer caches file data. Client caches offer little benefit because most applications stream through huge files or have working sets too large to be cached. ChunkServers rely on the buffer cache in Linux to maintain frequently accessed data in memory.
+Neither clients nor ChunkServers cache file data:
+
+| Component | Caches data? | Why not? |
+|-----------|-------------|----------|
+| Client | No | Workloads stream through huge files; working sets are too large to fit in cache |
+| ChunkServer | No (relies on Linux buffer cache) | The OS already caches frequently accessed data in memory |
+
+This "no application-level data caching" design eliminates cache coherence problems entirely -- a significant simplification compared to systems like [HDFS](/docs/hdfs/hadoop-distributed-file-system-introduction), which later adopted a similar approach.

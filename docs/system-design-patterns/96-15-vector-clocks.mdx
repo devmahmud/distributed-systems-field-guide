@@ -3,36 +3,82 @@ title: '15 Vector Clocks'
 sidebar_position: 96
 ---
 
-Let's learn about vector clocks and their usage.
+Two clients write to the same key at the same time, on different nodes. Both writes succeed. Now you have two versions of the data. Which one is "correct"? Is one newer than the other, or are they genuinely conflicting?
+
+This is one of the hardest problems in distributed systems, and wall clocks can't solve it.
 
 ## Background
 
-When a distributed system allows concurrent writes, it can result in multiple versions of an object. Different replicas of an object can end up with different versions of the data. Let's understand this with an example.
+On a single machine, ordering events is trivial: use the system clock. Write at `t=1`, then write at `t=2` -- the second write is clearly newer.
 
-On a single machine, all we need to know about is the absolute or **wall clock** time: suppose we perform a write to key `k` with timestamp `t1`, and then perform another write to `k` with timestamp `t2`. Since `t2 > t1`, the second write must have been newer than the first write, and therefore, the database can safely overwrite the original value.
-
-In a distributed system, this assumption does not hold true. The problem is **clock skew** – different clocks tend to run at different rates, so we cannot assume that time `t` on node `a` happened before time `t + 1` on node `b`. The most practical techniques that help with synchronizing clocks, like
-
-**NTP**, still do not guarantee that every clock in a distributed system is synchronized at all times. So, without special hardware like GPS units and atomic clocks, just using wall clock timestamps is not enough.
+In a distributed system, this breaks down because of **clock skew**. Different machines have different clocks, and those clocks drift apart over time. Even with [NTP](https://en.wikipedia.org/wiki/Network_Time_Protocol) synchronization, clocks can differ by milliseconds or more. This means:
+- Time `t` on Node A does **not** mean "before" time `t+1` on Node B
+- Two events that appear simultaneous might not be
+- Two events that appear sequential might actually be concurrent
 
 :::info[NTP]
-
-NTP stands for Network Time Protocol, and is used to synchronize clock time between computer systems in a network. NTP is one of the oldest parts of the TCP/IP protocol suite.
-
+Network Time Protocol synchronizes clocks across machines, but can't guarantee perfect synchronization. Typical NTP accuracy is 1-10ms on a LAN, and can be worse across WANs. For ordering events, milliseconds of uncertainty is enough to make timestamp-based ordering unreliable.
 :::
 
-So how can we reconcile and capture causality between different versions of the same object?
+Without reliable timestamps, how do you determine **causal ordering** -- whether one event happened before, after, or concurrently with another?
 
 ## Definition
 
-Use Vector clocks to keep track of value history and reconcile divergent histories at read time.
+Use **vector clocks** to track causal history across distributed nodes. A vector clock lets you determine whether two versions of data are:
+- **Causally ordered** (one happened before the other -- safe to discard the older one)
+- **Concurrent** (neither happened before the other -- conflict resolution needed)
 
-## Solution
+## How it works
 
-A vector clock is effectively a `(node, counter)` pair. One vector clock is associated with every version of every object. If the counters on the first object's clock are less-than-or-equal to all of the nodes in the second clock, then the first is an ancestor of the second and can be forgotten. Otherwise, the two changes are considered to be in conflict and require reconciliation. Such conflicts are resolved at read-time, and if the system is not able to reconcile an object's state from its vector clocks, it sends it to the client application for reconciliation (since clients have more semantic information on the object and may be able to reconcile it). Resolving conflicts is similar to how Git works. If Git can merge different versions into one, merging is done automatically. If not, the client (i.e., the developer) has to reconcile conflicts manually.
+A vector clock is a list of `(node, counter)` pairs -- one entry per node that has written to the data.
 
-To see how Dynamo handles conflicting data, take a look at [Vector Clocks and Conflicting Data](/docs/dynamo/vector-clocks-and-conflicting-data).
+**On write at Node N:**
+1. Increment N's counter in the vector clock
+2. Attach the updated vector clock to the data
+
+**Comparing two vector clocks (V1 and V2):**
+- If every counter in V1 ≤ the corresponding counter in V2: **V1 is an ancestor of V2** (V2 is newer, V1 can be discarded)
+- If every counter in V2 ≤ the corresponding counter in V1: **V2 is an ancestor of V1** (V1 is newer)
+- If neither condition holds (some counters are greater in V1, some in V2): the versions are **concurrent** -- they represent conflicting writes that need reconciliation
+
+**Example walkthrough:**
+
+| Step | Event | Vector clock |
+|------|-------|-------------|
+| 1 | Node A writes value "v1" | `[A:1]` |
+| 2 | Node A updates to "v2" | `[A:2]` |
+| 3 | Nodes B and C both read `[A:2]` and write concurrently | |
+| 3a | Node B writes "v3" | `[A:2, B:1]` |
+| 3b | Node C writes "v4" | `[A:2, C:1]` |
+| 4 | A read sees both versions | `[A:2, B:1]` vs `[A:2, C:1]` -- **concurrent!** |
+
+In step 4, neither version is an ancestor of the other (B:1 > C:0 but C:1 > B:0), so these are concurrent writes that must be reconciled.
+
+:::tip[The Git analogy]
+Vector clocks work exactly like Git's commit history. If one branch is a direct descendant of another, Git auto-merges (fast-forward). If two branches diverged, Git can't auto-merge -- you need to resolve the conflict manually. Vector clocks detect the same situations for distributed data.
+:::
+
+## Conflict resolution strategies
+
+When vector clocks detect a conflict, something must resolve it:
+
+| Strategy | How it works | Used by |
+|----------|-------------|---------|
+| **Client resolution** | Return all conflicting versions to the client; the client merges them | Dynamo (shopping cart: union of all items) |
+| **Last-write-wins (LWW)** | Use wall-clock timestamps as tiebreaker; latest timestamp wins | Cassandra |
+| **CRDTs** | Use conflict-free data structures that can always be merged automatically | Riak |
+
+:::warning[LWW silently loses data]
+Last-write-wins is simpler but dangerous: if two clients write different values at nearly the same time, one write is silently discarded. This is acceptable for some workloads (counters, timestamps) but devastating for others (shopping carts, user profiles). Cassandra chose this trade-off; Dynamo did not.
+:::
 
 ## Examples
 
-To reconcile concurrent updates on an object Amazon's **Dynamo** uses [Vector Clocks](/docs/dynamo/vector-clocks-and-conflicting-data#what-is-a-vector-clock).
+### Dynamo
+[Dynamo](/docs/dynamo/dynamo-introduction) is the canonical example of vector clocks in production. Each `put()` includes a `context` (containing the vector clock from the previous `get()`). Dynamo uses this to detect concurrent writes. When conflicts are detected, all versions are returned to the client during `get()`, and the client must merge them.
+
+For detailed mechanics, see [Vector Clocks and Conflicting Data](/docs/dynamo/vector-clocks-and-conflicting-data).
+
+:::tip[Interview angle]
+Vector clocks answer the interview question: "How do you handle concurrent writes in an eventually consistent system?" The key insight: vector clocks don't *resolve* conflicts -- they *detect* them. Resolution is a separate problem (client-side merging, LWW, CRDTs). Always distinguish detection from resolution in your answer.
+:::

@@ -3,68 +3,78 @@ title: 'Master Operations'
 sidebar_position: 49
 ---
 
-Let's learn the different operations performed by the master.
+The master does far more than store metadata. It actively manages the cluster: acquiring locks, placing replicas, rebalancing load, and detecting stale data. Each of these operations must work correctly even under concurrent access and frequent hardware failure.
 
-The master executes all namespace operations. Furthermore, it manages chunk replicas throughout the system. It is responsible for:
+The master's key responsibilities:
 
 - Making replica placement decisions
-- Creating new chunks and hence replicas
-- Making sure that chunks are fully replicated according to the replication factor
-- Balancing the load across all the ChunkServers
-- Reclaim unused storage
+- Creating new chunks and replicas
+- Ensuring chunks meet their replication factor
+- Balancing load across ChunkServers
+- Reclaiming unused storage
 
 ## Namespace management and locking
 
-The master acquires locks over a namespace region to ensure proper serialization and to allow multiple operations at the master. GFS does not have an
-
-**i-node** like tree structure for directories and files. Instead, it has a hash-map that maps a filename to its metadata, and reader-writer locks are applied on each node of the hash table for synchronization.
+GFS does **not** use a traditional i-node tree structure for its namespace. Instead, it uses a **flat hash map** that maps full pathnames to metadata, with **reader-writer locks** on each entry for synchronization.
 
 :::info[inode]
 
-An 'i-node' (index node) is a data structure in a Unix-style file system to manage metadata about a file or directory. It stores information about any file except its name and data. A file is stored on the disk in the form of fixed-size blocks. Any file bigger than the size of a block is split into multiple blocks. ‘i-nodes’ store the information about all the storage blocks on which the file’s data can be found. Additionally, an 'i-node' stores file metadata like size, owner, times of last change, permissions, etc.
+An 'i-node' (index node) is a data structure in a Unix-style file system to manage metadata about a file or directory. It stores information about any file except its name and data. A file is stored on the disk in the form of fixed-size blocks. Any file bigger than the size of a block is split into multiple blocks. 'i-nodes' store the information about all the storage blocks on which the file's data can be found. Additionally, an 'i-node' stores file metadata like size, owner, times of last change, permissions, etc.
 
 :::
 
-- Each absolute file name or absolute directory name has an associated read-write lock.
-- Each master operation acquires a set of locks before it runs.
-- To make operation on `/dir1/dir2/leaf`, it first needs the following locks:
-  - Reader lock on `/dir1`
-  - Reader lock on `/dir1/dir2`
-  - Reader or Writer lock on `/dir1/dir2/leaf`
-- Following this scheme, concurrent writes on the same leaf are prevented right away. However, at the same time, concurrent modifications in the same directory are allowed.
-- File creation does not require write-lock on the parent directory; a read-lock on its name is sufficient to protect the parent directory from deletion, rename, or snapshot.
-- Write-lock on a file name stops attempts to create multiple files with the same name.
-- Locks are acquired in a consistent order to prevent **deadlock**:
-  - First ordered by level in the namespace tree
-  - Lexicographically ordered within the same level
+The locking scheme works as follows:
 
-:::info[deadlock]
+| Operation on `/dir1/dir2/leaf` | Locks acquired |
+|-------------------------------|----------------|
+| Read/write `leaf` | Read lock on `/dir1`, read lock on `/dir1/dir2`, read **or** write lock on `/dir1/dir2/leaf` |
+| Create file in `/dir1/dir2/` | Read lock on `/dir1`, read lock on `/dir1/dir2` (no write lock on parent!) |
+| Delete `/dir1/dir2/` | Requires write lock on `/dir1/dir2` -- blocked if any child holds a read lock |
 
-A deadlock occurs when a client enters a waiting state because a file or directory is locked by another waiting client, which in turn is waiting for another file or directory locked by another waiting client.
+Key design choices:
 
+- **Concurrent writes** to the same leaf are prevented by the write lock
+- **Concurrent modifications** to files in the same directory are allowed (file creation only needs a read lock on the parent)
+- **Deadlock prevention**: locks are acquired in a consistent order -- first by depth in the tree, then lexicographically within the same level
+
+:::tip[Interview angle]
+The insight that file creation needs only a **read lock** on the parent directory (not a write lock) is a concurrency optimization worth calling out. It allows multiple files to be created concurrently in the same directory -- critical for workloads where many MapReduce tasks write output files to the same directory simultaneously.
 :::
 
 ## Replica placement
 
-To ensure maximum data availability and integrity, the master distributes replicas on different racks, so that clients can still read or write in case of a rack failure. As the in and out bandwidth of a rack may be less than the sum of the bandwidths of individual machines, placing the data in various racks can help clients exploit reads from multiple racks. For 'write' operations, multiple racks are actually disadvantageous as data has to travel longer distances. It is an intentional tradeoff that GFS made.
+The master places replicas across **different racks**, not just different machines. This ensures data survives rack-level failures (e.g., a top-of-rack switch dies) and allows clients to read from multiple racks in parallel.
+
+| Goal | Benefit | Tradeoff |
+|------|---------|----------|
+| Cross-rack placement | Survives rack failures; parallel reads from multiple racks | Writes must travel across racks (higher latency) |
+| Low-utilization servers first | Balances disk usage | May conflict with locality |
+| Limit recent creations per server | Prevents write-traffic storms after chunk creation | Slightly less optimal placement |
 
 ### Replica creation and re-replication
 
-The goals of a master are to place replicas on servers with less-than-average disk utilization, spread replicas across racks, and reduce the number of ‘recent’ creations on each ChunkServer (even though writes are cheap, they are followed by heavy write traffic) which might create additional load.
+When the available replica count drops below the replication factor (due to corruption, server failure, or disk death), the master triggers **re-replication**. Instead of cloning all under-replicated chunks at once (which would overwhelm the network), the master prioritizes:
 
-Chunks need to be re-replicated as soon as the number of available replicas falls (due to data corruption on a server or a replica being unavailable) below the user-specified replication factor. Instead of re-replicating all of such chunks at once, the master prioritizes re-replication to prevent these cloning operations from becoming bottlenecks. Restrictions are placed on the bandwidth of each server for re-replication so that client requests are not compromised.
+1. **Distance from replication goal** -- a chunk missing two replicas gets priority over one missing a single replica
+2. **Live files over deleted files** -- chunks belonging to active files take precedence over chunks from files pending [garbage collection](/docs/gfs/garbage-collection)
 
-**How are chunks prioritized for re-replication?**
-
-- A chunk is prioritized based on how far it is from its replication goal. For example, a chunk that has lost two replicas will be given priority on a chuck that has lost only one replica.
-- GFS prioritizes chunks of live files as opposed to chunks that belong to recently deleted files (more on this when we discuss [Garbage Collection](/docs/gfs/garbage-collection)). Deleted files are not removed immediately; instead, they are renamed temporarily and garbage-collected after a few days. Replicas of deleted files can exist for a few days as well.
+The master also throttles re-replication bandwidth per ChunkServer to avoid starving client requests.
 
 ### Replica rebalancing
 
-Master rebalances replicas regularly to achieve load balancing and better disk space usage. It may move replicas from one ChunkServer to another to bring disk usage in a server closer to the average. Any new ChunkServer added to the cluster is filled up gradually by the master rather than flooding it with a heavy traffic of write operations.
+The master periodically rebalances replicas to even out disk usage and load. When new ChunkServers join the cluster, the master fills them **gradually** rather than flooding them with writes.
 
 ## Stale replica detection
 
-Chunk replicas may become stale if a ChunkServer fails and misses mutations to the chunk while it is down. For each chunk, the master maintains a chunk Version Number to distinguish between up-to-date and stale replicas. The master increments the chunk version every time it grants a lease (more on this later) and informs all up-to-date replicas. The master and these replicas all record the new version number in their persistent state. If the ChunkServer hosting a chunk replica is down during a mutation, the chunk replica will become stale and will have an older version number. The master will detect this when the ChunkServer restarts and reports its set of chunks and their associated version numbers. Master removes stale replicas during regular garbage collection.
+A ChunkServer that was down during a mutation will have a stale chunk replica. GFS detects this using **chunk version numbers**:
 
-Stale replicas are not given to clients when they ask the master for a chunk location, and they are not involved in mutations either. However, because a client caches a chunk's location, it may read from a stale replica before the data is resynced. The impact of this is low due to the fact that most operations to a chunk are append-only. This means that a stale replica usually returns a premature end of a chunk rather than outdated data for a value.
+1. Every time the master grants a [lease](/docs/system-design-patterns/89-8-lease) for a chunk, it increments the version number
+2. All up-to-date replicas (and the master) record the new version
+3. A ChunkServer that missed the update still has the old version number
+4. On restart, the ChunkServer reports its chunks and versions -- the master detects the mismatch
+
+Stale replicas are excluded from client reads and mutations. They are eventually removed during garbage collection.
+
+:::warning
+Clients may still **briefly read stale data** from cached chunk locations pointing to a stale replica. However, because GFS workloads are append-dominant, a stale replica typically returns a **premature end-of-chunk** rather than incorrect data -- the client sees less data, not wrong data. This is a deliberate consistency tradeoff.
+:::

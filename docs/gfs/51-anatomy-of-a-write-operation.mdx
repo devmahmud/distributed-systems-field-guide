@@ -3,33 +3,68 @@ title: 'Anatomy of a Write Operation'
 sidebar_position: 51
 ---
 
-Let’s learn how GFS handles a write operation.
+Reads are simple -- pick a replica and fetch bytes. Writes are where distributed file systems get hard. GFS must ensure that a mutation reaches **all replicas in the same order**, even when multiple clients write concurrently. The mechanism that makes this work is the **chunk lease**.
 
-## What is a chunk lease?
+## Chunk leases
 
-To safeguard against concurrent writes at two different replicas of a chunk, GFS makes use of chunk lease. When a mutation (i.e., a write, append or delete operation) is requested for a chunk, the master finds the ChunkServers which hold that chunk and grants a chunk lease (for 60 seconds) to one of them. The server with the lease is called the primary and is responsible for providing a serial order for all the currently pending concurrent mutations to that chunk. There is only one lease per chunk at any time, so that if two write requests go to the master, both see the same lease denoting the same primary.
+When a mutation (write, append, or delete) targets a chunk, the master grants a **60-second [lease](/docs/system-design-patterns/89-8-lease)** to one of the replicas. That replica becomes the **primary** for the chunk and is responsible for:
 
-Thus, a global ordering is provided by the ordering of the chunk leases combined with the order determined by that primary. The primary can request lease extensions if needed. When the master grants the lease, it increments the chunk version number and informs all replicas containing that chunk of the new version number.
+- Assigning a serial order to all pending mutations
+- Ensuring every replica applies mutations in that same order
 
-## Data writing
+Only one lease exists per chunk at any time. If two write requests arrive, both see the same primary. The primary can request lease extensions if mutations take longer than 60 seconds.
 
-The actual writing of data is split into two phases:
+When the master grants a lease, it **increments the chunk version number** and notifies all replicas of the new version. This is how GFS detects stale replicas later.
 
-- **Sending**: First, the client is given a list of replicas that identifies the primary ChunkServer and secondaries. The client sends the data to the closest replica. Then replicas send the data in chain to all other replicas to maximize bandwidth and throughput. Eventually, all the replicas get the data, which is not yet written to a file but sits in a cache.
-- **Writing**: When the client gets an acknowledgment from all replicas that the data has been received, it then sends a write request to the primary, identifying the data that was sent in the previous phase. The primary is responsible for the serialization of writes. It assigns consecutive serial numbers to all write requests that it has received, applies the writes to the file in serial-number order, and forwards the write requests in that order to the secondaries. Once the primary gets acknowledgments from all the secondaries, the primary responds back to the client, and the write operation is complete. Any errors at any stage in this process are met with retries and eventual failure. On failure, an error is returned to the client.
+:::tip[Interview angle]
+The lease mechanism is GFS's alternative to distributed locking. It provides **bounded-time mutual exclusion** without the complexity of a full lock manager. If the primary crashes, the master simply waits for the lease to expire (at most 60 seconds) and grants a new one. This pattern also appears in [BigTable](/docs/bigtable/bigtable-introduction) tablet assignments and HDFS block leases.
+:::
 
-Following is the stepwise breakdown of the data transfer:
+## The two-phase write protocol
 
-1.  Client asks master which chunk server holds the current lease of chunk and locations of other replicas.
-2.  Master replies with the identity of primary and locations of the secondary replicas.
-3.  Client pushes data to the closest replica. Then replicas send the data in chain to all other replicas.
-4.  Once all replicas have acknowledged receiving the data, the client sends the write request to the primary. The primary assigns consecutive serial numbers to all the mutations it receives, providing serialization. It applies mutations in serial number order.
-5.  Primary forwards the write request to all secondary replicas. They apply mutations in the same serial number order.
-6.  Secondary replicas reply to primary indicating they have completed operation.
-7.  Primary replies to the client with success or error message
+GFS splits data writing into two distinct phases that decouple **data flow** from **control flow**:
+
+### Phase 1: Data pushing (data flow)
+
+1. The client gets a list of replicas (primary + secondaries) from the master
+2. The client sends data to the **closest replica**
+3. That replica forwards data in a **chain** to the next closest replica, and so on
+4. Each replica stores the data in an internal **buffer cache** -- nothing is written to disk yet
+5. All replicas acknowledge receipt
+
+### Phase 2: Write ordering (control flow)
+
+1. The client sends a write request to the **primary**
+2. The primary assigns consecutive **serial numbers** to all pending mutations
+3. The primary applies mutations to its own copy in serial-number order
+4. The primary forwards the write requests (in the same order) to all secondaries
+5. Secondaries apply mutations in the same serial-number order and acknowledge
+6. The primary replies to the client with success or error
+
+## Step-by-step breakdown
+
+| Step | Flow | Description |
+|------|------|-------------|
+| 1 | Client -> Master | Ask which ChunkServer holds the lease and where replicas are |
+| 2 | Master -> Client | Reply with primary identity and secondary locations |
+| 3 | Client -> Replicas | Push data to closest replica; data chains to all others |
+| 4 | Client -> Primary | Send write request (after all replicas acknowledge data receipt) |
+| 5 | Primary -> Secondaries | Forward mutation in serial-number order |
+| 6 | Secondaries -> Primary | Acknowledge completion |
+| 7 | Primary -> Client | Reply with success or error |
 
 ![The anatomy of a write operation](/img/51-1.png)
 
 _The anatomy of a write operation_
 
-The key point to note is that the data flow is different from the control flow. The data flows from the client to a ChunkServer and then from that ChunkServer to another ChunkServer, until all ChunkServers that store replicas for that chunk have received the data. The control (the write request) flow goes from the client to the primary ChunkServer for that chunk. The primary then forwards the request to all the secondaries. This ensures that the primary controls the order of writes even if it receives multiple concurrent write requests. All replicas will have data written in the same sequence. Chunk version numbers are used to detect if any replica has stale data which has not been updated because that ChunkServer was down during some update.
+## Why separate data flow from control flow?
+
+| Concern | Handled by | Optimization |
+|---------|-----------|-------------|
+| **Bandwidth** | Data flow (client -> chain of ChunkServers) | Chain topology maximizes each machine's outbound bandwidth |
+| **Ordering** | Control flow (client -> primary -> secondaries) | Primary serializes all mutations; replicas apply in identical order |
+| **Consistency** | Version numbers | Stale replicas detected by version mismatch on ChunkServer restart |
+
+:::warning
+If a write **fails on some secondaries but succeeds on the primary**, GFS does **not** roll back the primary. The affected chunk region enters an **inconsistent state** -- different replicas hold different data. The client retries the operation, but GFS does not guarantee that all replicas converge. Applications must handle this (e.g., by checksumming records and deduplicating on read). This is a direct consequence of GFS's relaxed consistency model.
+:::

@@ -3,23 +3,52 @@ title: 'Data Integrity & Caching'
 sidebar_position: 63
 ---
 
-Let's explore how HDFS ensures data integrity and implements caching.
+A block stored on disk today might silently corrupt tomorrow -- bit rot, faulty network hardware, and software bugs all introduce errors. HDFS cannot blindly trust that the bytes a DataNode returns are the bytes a client originally wrote. It uses [checksums](/docs/system-design-patterns/95-14-checksum) to catch corruption and a centralized caching layer to accelerate hot data.
 
 ## Data integrity
 
-Data Integrity refers to ensuring the correctness of the data. When a client retrieves a block from a DataNode, the data may arrive corrupted. This corruption can occur because of faults in the storage device, network, or the software itself. HDFS client uses checksum to verify the file contents. When a client stores a file in HDFS, it computes a checksum of each block of the file and stores these checksums in a separate hidden file in the same HDFS namespace. When a client retrieves file contents, it verifies that the data it received from each DataNode matches the checksum stored in the associated checksum file. If not, then the client can opt to retrieve that block from another replica.
+When a client writes a file to HDFS, it computes a **checksum for each block** and stores these checksums in a separate hidden file within the same HDFS namespace. On every read, the client verifies the received data against the stored checksum. If the checksum does not match, the client retrieves that block from a different replica.
+
+| Event | Action |
+|-------|--------|
+| Client writes a block | Checksum computed and stored alongside the block |
+| Client reads a block | Data verified against stored checksum |
+| Checksum mismatch on read | Client fetches block from another replica |
+| Corruption detected | NameNode notified; corrupt replica marked; new good replica created from a healthy copy |
 
 ### Block scanner
 
-A block scanner process periodically runs on each DataNode to scan blocks stored on that DataNode and verify that the stored checksums match the block data. Additionally, when a client reads a complete block and checksum verification succeeds, it informs the DataNode. The DataNode treats it as a verification of the replica. Whenever a client or a block scanner detects a corrupt block, it notifies the NameNode. The NameNode marks the replica as corrupt and initiates the process to create a new good replica of the block.
+Corruption is not always caught at read time -- some blocks may sit unread for weeks. To catch these cases, each DataNode runs a **block scanner** process that periodically verifies every block against its checksum.
+
+Additionally, when a client reads a complete block and checksum verification succeeds, it informs the DataNode, which treats this as a successful verification of that replica.
+
+:::tip[Interview angle]
+Checksums are a recurring theme across distributed systems. [GFS](/docs/gfs/google-file-system-introduction) uses checksums at the chunkserver level. HDFS uses them at both the client and DataNode level. In an interview, mention that passive verification (checking on reads) is not enough -- you also need active background scanning because some data may never be read before it's needed for recovery.
+:::
+
+:::warning
+Checksums detect corruption but do not prevent it. If all three replicas of a block become corrupted before the block scanner or a client read catches it, the data is permanently lost. This is rare but possible, which is why HDFS also supports [erasure coding](/docs/hdfs/hdfs-characteristics#erasure-coding) as an alternative to pure replication.
+:::
 
 ## Caching
 
-Normally, blocks are read from the disk, but for frequently accessed files, blocks may be explicitly cached in the DataNode's memory, in an off-heap block cache. HDFS offers a Centralized Cache Management scheme to allow its users to specify paths to be cached. Clients can tell the NameNode which files to cache. NameNode communicates with the DataNodes that have the desired blocks on disk and instructs them to cache the blocks in off-heap caches.
+By default, every block read goes to disk. For frequently accessed files, this disk I/O becomes a bottleneck. HDFS provides a **Centralized Cache Management** scheme that lets users explicitly specify paths to cache in DataNode memory.
 
-Centralized cache management in HDFS has many significant advantages:
+### How it works
 
-1.  Explicitly specifying blocks for caching prevents the eviction of frequently accessed data from memory. This is particularly important as most of the HDFS workloads are bigger than the main memory of the DataNode.
-2.  Because the NameNode manages DataNode caches, applications can query the set of cached block locations when making MapReduce task placement decisions. Co-locating a task with a cached block replica improves read performance.
-3.  When a DataNode has cached a block, clients can use a new, more efficient, zero-copy read API. As the block is already in memory and its checksum verification has already been done by the DataNode, clients can incur essentially zero overhead when using this new API.
-4.  Centralized caching can improve overall cluster memory utilization. When relying on the OS buffer cache at each DataNode, repeated reads of a block will result in all 'n' replicas of the block being pulled into the buffer cache. With centralized cache management, a user can explicitly specify only 'm' of the 'n' replicas, saving 'n-m' memory.
+1. A client (or administrator) tells the NameNode which files or directories to cache.
+2. The NameNode identifies the DataNodes holding those blocks and instructs them to load the blocks into **off-heap memory caches**.
+3. Cached block locations are tracked by the NameNode and exposed to schedulers.
+
+### Why centralized cache management matters
+
+| Benefit | Explanation |
+|---------|-------------|
+| **No eviction of hot data** | Explicitly pinned blocks stay in memory even when the working set exceeds DataNode RAM (which it usually does for HDFS workloads) |
+| **Locality-aware scheduling** | MapReduce schedulers can query the NameNode for cached block locations and co-locate tasks with cached data |
+| **Zero-copy reads** | When a block is cached and already checksum-verified by the DataNode, clients use a zero-copy read API with essentially zero overhead |
+| **Efficient memory utilization** | Instead of the OS buffer cache pulling all *n* replicas into memory on repeated reads, centralized caching pins only *m* of *n* replicas -- saving *(n - m)* worth of memory across the cluster |
+
+:::tip[Interview angle]
+Centralized cache management is a good example of a system-wide optimization that a distributed OS buffer cache cannot provide. The NameNode has a global view of the cluster, so it can decide *which* replicas to cache and avoid redundant caching across nodes. This is a strong talking point when discussing the advantages of a centralized metadata server.
+:::
